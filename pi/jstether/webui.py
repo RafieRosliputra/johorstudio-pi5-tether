@@ -131,7 +131,7 @@ def make_handler(ctx):
                 if err:
                     return self._json({"ok": False, "error": err}, 400)
                 config.update(patch)
-                if mode == "server" and any(k in patch for k in ("hotspot", "rescue_ap_after_s")):
+                if mode in config.CLIENT_MODES and any(k in patch for k in ("hotspot", "rescue_ap_after_s")):
                     threading.Thread(target=reapply_net, daemon=True).start()
                 return self._json({"ok": True})
             if p == "/api/mode":
@@ -203,7 +203,7 @@ def make_handler(ctx):
 
     def reapply_net():
         from . import net
-        net.apply("server")
+        net.apply(mode)
         if ctx.get("netwatch"):
             ctx["netwatch"].reset()
 

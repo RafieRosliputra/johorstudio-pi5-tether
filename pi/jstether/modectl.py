@@ -1,7 +1,7 @@
 """Mode switching ("bootloader").
 
 Mode file on the FAT boot partition is the single source of truth:
-    /boot/firmware/jstether/mode  = setup | server | tablet | mac
+    /boot/firmware/jstether/mode  = setup | server | tablet | mac | hotspot
 default.target mirrors it (jstether-<mode>.target) so `systemctl get-default`
 shows the mode too. Usage:  jstether-mode [get|set <mode>|setup] [--no-reboot]
 """

@@ -7,7 +7,7 @@ from . import config
 
 log = logging.getLogger("oled")
 
-LABEL = {"setup": "SETUP", "server": "SERVER", "tablet": "TABLET", "mac": "MAC"}
+LABEL = {"setup": "SETUP", "server": "SERVER", "tablet": "TABLET", "mac": "MAC", "hotspot": "HS-TAB"}
 
 
 def lines(state):

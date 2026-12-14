@@ -109,10 +109,10 @@ def main():
         start(Ingest(store, state, enc_wake).run, "ingest")
         start(Encoder(store, state, enc_wake, send_wake).run, "encoder")
         loop = SenderLoop(store, state, send_wake, mode)
-        if mode == "tablet":
+        if mode in ("tablet", "hotspot"):
             ctx["tablet"] = loop.sender
         start(loop.run, "sender")
-        if mode == "server":
+        if mode in config.CLIENT_MODES:
             from .net import NetWatch
             nw = NetWatch(state)
             ctx["netwatch"] = nw

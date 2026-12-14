@@ -7,6 +7,7 @@ Sony A7R III → USB → **Pi 5** (simpan original) → **WebP Q50** → satu da
 | **SERVER** | client hotspot phone (ada internet) | TrueNAS / Nextcloud (WebDAV) atau SFTP |
 | **TABLET** | WiFi AP `JSTETHER` (tiada internet) | tablet Android, `adb push` → `/sdcard/DCIM/JSTether/<tarikh>/` |
 | **MAC** | WiFi AP `JSTETHER` (tiada internet) | app menu bar **JohorStudio Tether** → `~/Desktop/LIVEFOLDER` |
+| **HOTSPOT TABLET** (mode 4) | client hotspot phone (`merak10`) | tablet Android yang join hotspot sama, `adb push` |
 
 Mode **SETUP** = "bootloader": pilih mode sekali, Pi ingat walaupun reboot.
 v1 (A7R II → Mac sahaja) ada dalam `legacy/v1/`.
@@ -31,7 +32,7 @@ v1 (A7R II → Mac sahaja) ada dalam `legacy/v1/`.
 ## 3. Boot pertama → SETUP
 1. Phone join WiFi **`JSTETHER-SETUP`**, password **`johorstudio`**.
 2. Page setting terbuka sendiri (kalau tak: buka `http://10.42.0.1`).
-3. Pilih **SERVER / TABLET / MAC** (SERVER: isi nama + password hotspot phone) → **SIMPAN & REBOOT**.
+3. Pilih **SERVER / TABLET / MAC / HOTSPOT TABLET** (SERVER & HOTSPOT TABLET: isi nama + password hotspot phone; SSID default `merak10`) → **SIMPAN & REBOOT**.
 
 ## 4. Guna setiap mode
 **Setting semua mode:** `http://tether.local` atau `http://10.42.0.1` (bila join `JSTETHER`, password `johorstudio`).
@@ -52,6 +53,13 @@ v1 (A7R II → Mac sahaja) ada dalam `legacy/v1/`.
 - Kabel USB tablet → Pi pun jalan (tiada pairing).
 - **App Android tak perlu.** Galeri web: `http://tether.local/gallery`.
 
+### HOTSPOT TABLET (mode 4)
+1. Hidupkan hotspot phone `merak10`. Pi join sendiri (password diisi masa SETUP; tukar di Setting → Network).
+2. Tablet join hotspot **yang sama**. Buka `http://tether.local` di tablet (Android 12+).
+3. Pair tablet sekali (Setting → Tablet, sama macam mode TABLET). Pi cari tablet sendiri: IP tetap → IP terakhir → mDNS wireless debugging → sweep subnet port 5555.
+4. Gambar terus ke `/sdcard/DCIM/JSTether/<tarikh>/` dalam tablet.
+- Phone dengan "client isolation" pada hotspot akan halang Pi ↔ tablet. Biasanya hotspot Android benarkan.
+
 ### MAC
 1. Muat turun `JohorStudio-Tether-mac.zip` dari Releases → unzip → ke Applications.
 2. Buka kali pertama: klik kanan → Open (atau `xattr -dr com.apple.quarantine "/Applications/JohorStudio Tether.app"`). Allow **Local Network**.
@@ -61,7 +69,7 @@ v1 (A7R II → Mac sahaja) ada dalam `legacy/v1/`.
 - UI → **Mode** → **Tukar mode (bootloader)** → Pi reboot ke SETUP.
 - Kecemasan: cabut-pasang kuasa **3×** (setiap kali < 15 s) → SETUP.
 - Atau butang GPIO17↔GND tekan ≥3 s masa hidupkan Pi.
-- Atau dari Mac: edit fail `bootfs/jstether/mode` → `setup | server | tablet | mac`.
+- Atau dari Mac: edit fail `bootfs/jstether/mode` → `setup | server | tablet | mac | hotspot`.
 - SSH: `ssh jstether@tether.local` → `sudo jstether-mode set tablet`.
 
 ## 6. Fail dalam Pi

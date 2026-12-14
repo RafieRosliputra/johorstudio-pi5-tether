@@ -16,13 +16,14 @@ MODE_FILE = BOOT / "jstether" / "mode"
 BOOTCOUNT_FILE = BOOT / "jstether" / "bootcount"
 TXT_FILE = BOOT / "jstether.txt"
 
-MODES = ("setup", "server", "tablet", "mac")
-SENDER_MODES = ("server", "tablet", "mac")
+MODES = ("setup", "server", "tablet", "mac", "hotspot")
+SENDER_MODES = ("server", "tablet", "mac", "hotspot")
+CLIENT_MODES = ("server", "hotspot")       # Pi joins the phone hotspot
 
 DEFAULTS = {
     "ap": {"ssid": "JSTETHER", "psk": "johorstudio", "band": "a", "channel": 36},
     "setup_ap": {"ssid": "JSTETHER-SETUP", "psk": "johorstudio"},
-    "hotspot": [{"ssid": "", "psk": ""}, {"ssid": "", "psk": ""}],
+    "hotspot": [{"ssid": "merak10", "psk": ""}, {"ssid": "", "psk": ""}],
     "rescue_ap_after_s": 120,
     "server": {
         "type": "webdav",            # webdav | sftp | none
@@ -66,10 +67,9 @@ def load():
             raw = {}
         cfg = _merge(DEFAULTS, raw)
         # hotspot list always has 2 slots
+        # hotspot: always 2 slots, each merged over its default (slot 1 = merak10)
         hs = list(cfg.get("hotspot") or [])
-        while len(hs) < 2:
-            hs.append({"ssid": "", "psk": ""})
-        cfg["hotspot"] = hs[:2]
+        cfg["hotspot"] = [_merge(DEFAULTS["hotspot"][i], hs[i] if i < len(hs) else {}) for i in range(2)]
         return cfg
 
 

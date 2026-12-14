@@ -3,9 +3,10 @@
 setup  : AP JSTETHER-SETUP + captive DNS (every name -> 10.42.0.1)
 tablet : AP JSTETHER (tether.local -> 10.42.0.1)
 mac    : AP JSTETHER
-server : client of phone hotspot (jst-hs1/jst-hs2 + v1 jstether-wifi1/2);
+server  : client of phone hotspot (jst-hs1/jst-hs2 + v1 jstether-wifi1/2);
          phone USB-tethering (usb0) also works and then the AP runs too;
          rescue AP JSTETHER-RESCUE if no uplink after N s (mode unchanged).
+hotspot: same WiFi as server (Pi joins phone hotspot); tablet joins it too.
 """
 import logging
 import os
@@ -135,7 +136,7 @@ def apply(mode=None):
         write_dns(captive=False)
         a = cfg["ap"]
         return up_ap("jst-ap", a["ssid"], a["psk"], a.get("band", "a"), a.get("channel", 36))
-    # server
+    # server / hotspot: Pi is a client of the phone hotspot
     write_dns(captive=False)
     nm("con", "down", "jst-ap")
     for i, h in enumerate(cfg["hotspot"]):
@@ -159,7 +160,7 @@ class NetWatch:
         self.rescue = False
 
     def run(self):
-        if config.get_mode() != "server":
+        if config.get_mode() not in config.CLIENT_MODES:
             return
         while not self.state.stopping:
             t0, rescue = self.t0, self.rescue

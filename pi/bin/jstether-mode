@@ -1,3 +1,3 @@
 #!/bin/sh
-# jstether-mode [get | set <setup|server|tablet|mac> | setup] [--no-reboot]
+# jstether-mode [get | set <setup|server|tablet|mac|hotspot> | setup] [--no-reboot]
 PYTHONPATH=/opt/jstether exec /usr/bin/python3 -m jstether.modectl "$@"

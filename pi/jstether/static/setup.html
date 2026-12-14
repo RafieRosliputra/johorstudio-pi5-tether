@@ -18,6 +18,7 @@
   .server{border-color:#3b6fd6}.server.on{background:#dde8fb}
   .tablet{border-color:#8a4fd0}.tablet.on{background:#efe2fb}
   .mac{border-color:#cf4b4b}.mac.on{background:#fbe0e0}
+  .hotspot{border-color:#c9a227}.hotspot.on{background:#fff6c9}
   label{display:block;font-size:13px;color:var(--sub);margin:12px 0 4px;font-weight:600}
   input{width:100%;padding:11px;border:1px solid #c8ccd6;border-radius:8px;font:inherit}
   #hs{display:none}
@@ -35,13 +36,14 @@
   <button class="mode server" data-m="server"><b>SERVER</b><span>Pi guna hotspot phone → upload ke TrueNAS</span></button>
   <button class="mode tablet" data-m="tablet"><b>TABLET</b><span>WiFi Pi "JSTETHER" → tablet Android (ADB)</span></button>
   <button class="mode mac" data-m="mac"><b>MAC</b><span>WiFi Pi "JSTETHER" → app Mac</span></button>
+  <button class="mode hotspot" data-m="hotspot"><b>HOTSPOT TABLET</b><span>Pi + tablet join hotspot phone (cth merak10) → gambar terus ke tablet</span></button>
 
   <div id="hs">
     <label>Nama hotspot phone (SSID)</label><input id="ssid" autocomplete="off">
     <label>Password hotspot</label><input id="psk" type="password" autocomplete="off">
     <label>Hotspot ke-2 (pilihan)</label><input id="ssid2" placeholder="SSID">
     <input id="psk2" type="password" placeholder="password" style="margin-top:6px">
-    <small>URL server boleh diisi kemudian di Setting → Server.</small>
+    <small>SERVER: URL server diisi kemudian di Setting → Server. HOTSPOT TABLET: tablet mesti join hotspot yang sama.</small>
   </div>
 
   <button class="go" id="go" disabled>SIMPAN &amp; REBOOT</button>
@@ -58,12 +60,12 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
 document.querySelectorAll('.mode').forEach(b => b.onclick = () => {
   document.querySelectorAll('.mode').forEach(x => x.classList.remove('on'));
   b.classList.add('on'); mode = b.dataset.m;
-  hs.style.display = mode === 'server' ? 'block' : 'none';
+  hs.style.display = (mode === 'server' || mode === 'hotspot') ? 'block' : 'none';
   go.disabled = false;
 });
 go.onclick = async () => {
   const body = {mode};
-  if (mode === 'server') {
+  if (mode === 'server' || mode === 'hotspot') {
     if (!ssid.value) { show('Isi nama hotspot phone dulu.'); return; }
     body.config = {hotspot: [{ssid: ssid.value, psk: psk.value}, {ssid: ssid2.value, psk: psk2.value}]};
   }
@@ -71,7 +73,8 @@ go.onclick = async () => {
   const r = await fetch('/api/mode', {method:'POST', body: JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:String(e)}));
   if (r.ok) {
     const where = mode === 'server' ? 'Pi akan join hotspot phone. UI: http://tether (Tailscale) / IP di OLED.'
-                                    : 'Join WiFi "JSTETHER", buka http://tether.local';
+                : mode === 'hotspot' ? 'Tablet join hotspot yang sama (' + ssid.value + '), Wireless debugging ON, buka http://tether.local di tablet.'
+                : 'Join WiFi "JSTETHER", buka http://tether.local';
     show('Disimpan: ' + mode.toUpperCase() + '. Pi reboot (~30 s). ' + where);
   } else { show('Gagal: ' + (r.error || '?')); go.disabled = false; }
 };

@@ -333,3 +333,48 @@ def test_mac_mode_http_and_raw_pairing(env):
     finally:
         p.terminate()
         srv.shutdown()
+
+
+def test_hotspot_mode_tablet_on_phone_hotspot(env):
+    """Mode 4: Pi + tablet both on the phone hotspot (merak10). No DHCP leases on the Pi,
+    tablet IP comes from manual setting / mDNS / subnet sweep; push via adb."""
+    e, tmp = env
+    tab = tmp / "tablet"
+    tab.mkdir()
+    adb = tmp / "adb"
+    adb.write_text(FAKE_ADB)
+    adb.chmod(0o755)
+    # default hotspot SSID is merak10; password typed by Rafi in SETUP
+    write_cfg(tmp, {"hotspot": [{"psk": "secret-psk"}], "tablet": {"ip": "10.42.0.23", "scan": False}})
+    set_mode(tmp, "hotspot")
+    e2 = dict(e, JST_DNSMASQ_DIR=str(tmp / "dnsmasq"))
+    out = subprocess.run([sys.executable, "-m", "jstether.net", "apply"], env=e2,
+                         capture_output=True, text=True, check=True).stdout
+    assert "con-name jst-hs1" in out and "ssid merak10" in out and "con down jst-ap" in out, out
+    assert "secret-psk" not in out
+    e = dict(e, JST_ADB=str(adb), JST_LEASES=str(tmp / "none"), FAKE_TABLET=str(tab), JST_NO_MDNS="1")
+    p, url = start_daemon(e, tmp)
+    try:
+        assert api(url, "/api/status")["mode"] == "hotspot"
+        shoot(tmp, "capt0000.jpg")
+        got = wait(lambda: list(tab.rglob("*.webp")), 30)
+        assert got, (tmp / "daemon.log").read_text()
+        assert (tmp / "state/tablet_last_ip").read_text().strip() == "10.42.0.23"
+        assert wait(lambda: api(url, "/api/status").get("done") == 1, 10)
+    finally:
+        p.terminate()
+
+
+def test_setup_offers_mode_4(env):
+    e, tmp = env
+    set_mode(tmp, "setup")
+    p, url = start_daemon(e, tmp)
+    try:
+        html = api(url, "/setup", host="10.42.0.1")
+        assert b'data-m="hotspot"' in html
+        r = api(url, "/api/mode", {"mode": "hotspot", "config": {"hotspot": [{"ssid": "merak10", "psk": "abcdefgh1"}]}},
+                host="10.42.0.1")
+        assert r["ok"]
+        assert wait(lambda: (tmp / "boot/jstether/mode").read_text().strip() == "hotspot", 5)
+    finally:
+        p.terminate()

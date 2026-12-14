@@ -21,4 +21,4 @@ WIFI2_PASSWORD=
 WIFI_COUNTRY=MY
 
 # Mode boleh juga ditukar dari Mac: edit fail jstether/mode
-# dalam bootfs (isi satu perkataan: setup | server | tablet | mac).
+# dalam bootfs (isi satu perkataan: setup | server | tablet | mac | hotspot).

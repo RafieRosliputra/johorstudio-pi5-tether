@@ -99,7 +99,7 @@ class Beacon(threading.Thread):
     def run(self):
         while not self.state.stopping:
             url = config.load()["server"].get("beacon_url")
-            if url and config.get_mode() == "server":
+            if url and config.get_mode() in ("server", "hotspot"):
                 body = json.dumps({"host": socket.gethostname(), "ip": local_ip(), "t": int(time.time())}).encode()
                 try:
                     urllib.request.urlopen(urllib.request.Request(
@@ -158,6 +158,7 @@ class TabletSender:
 
     def connect(self):
         t = config.load()["tablet"]
+        port = int(t.get("port") or 5555)
         if self.serial and self.serial in self._devices():
             return self.serial
         # USB-attached tablet (option C)
@@ -166,30 +167,65 @@ class TabletSender:
             self.serial = usb[0]
             return self.serial
         ips = [t["ip"]] if t.get("ip") else []
+        last = self._last_ip()
+        if last and last not in ips:
+            ips.append(last)
         ips += [ip for ip in lease_ips() if ip not in ips]
         for ip in ips:
-            s = self._try(ip, int(t.get("port") or 5555))
+            s = self._try(ip, port)
             if s:
-                self.serial = s
-                return s
-        # wireless debugging uses a random port: scan, connect, then pin it to 5555
-        if t.get("scan", True) and time.time() - self._last_scan > 60:
-            self._last_scan = time.time()
+                return self._ok(s)
+        if not t.get("scan", True) or time.time() - self._last_scan < 60:
+            self.serial = None
+            return None
+        self._last_scan = time.time()
+        # Android wireless debugging advertises itself on mDNS (random port)
+        for ip, p in mdns_adb():
+            s = self._try(ip, p)
+            if s:
+                return self._ok(self._pin(s, ip, port))
+        # mode HOTSPOT: Pi + tablet are clients of the phone -> sweep the /24 for :5555
+        if not ips:
+            ips = sweep_subnet(port)
             for ip in ips:
-                for port in scan_ports(ip):
-                    s = self._try(ip, port)
-                    if s:
-                        run([self.adb, "-s", s, "tcpip", str(int(t.get("port") or 5555))], 15)
-                        time.sleep(2)
-                        s2 = self._try(ip, int(t.get("port") or 5555))
-                        self.serial = s2 or s
-                        return self.serial
+                s = self._try(ip, port)
+                if s:
+                    return self._ok(s)
+        for ip in ips:
+            for p in scan_ports(ip):
+                s = self._try(ip, p)
+                if s:
+                    return self._ok(self._pin(s, ip, port))
         self.serial = None
         return None
 
+    def _pin(self, serial, ip, port):
+        """Move wireless debugging from its random port to a fixed one (5555)."""
+        run([self.adb, "-s", serial, "tcpip", str(port)], 15)
+        time.sleep(2)
+        return self._try(ip, port) or serial
+
+    def _ok(self, serial):
+        self.serial = serial
+        try:
+            (config.STATE / "tablet_last_ip").write_text(serial.split(":")[0])
+        except OSError:
+            pass
+        return serial
+
+    @staticmethod
+    def _last_ip():
+        try:
+            return (config.STATE / "tablet_last_ip").read_text().strip() or None
+        except OSError:
+            return None
+
     def ready(self):
         s = self.connect()
-        return (True, s) if s else (False, "tablet tak dijumpai (join WiFi JSTETHER + ADB)")
+        if s:
+            return True, s
+        net = "hotspot sama dengan Pi" if config.get_mode() == "hotspot" else "WiFi JSTETHER"
+        return False, f"tablet tak dijumpai (join {net} + Wireless debugging ON)"
 
     def send(self, row):
         s = self.connect()
@@ -224,6 +260,59 @@ class TabletSender:
         if ok:
             config.update({"tablet": {"ip": ip}})
         return ok, out
+
+
+def mdns_adb(wait=3.0):
+    """(ip, port) of Android devices advertising wireless debugging."""
+    if os.environ.get("JST_NO_MDNS"):
+        return []
+    try:
+        from zeroconf import ServiceBrowser, Zeroconf
+    except ImportError:
+        return []
+    found = []
+    try:
+        zc = Zeroconf()
+    except Exception:
+        return []
+
+    class L:
+        def add_service(self, z, typ, name):
+            info = z.get_service_info(typ, name, timeout=2000)
+            if info:
+                for a in info.parsed_addresses():
+                    if ":" not in a:
+                        found.append((a, info.port))
+
+        def update_service(self, *a):
+            pass
+
+        def remove_service(self, *a):
+            pass
+    try:
+        ServiceBrowser(zc, ["_adb-tls-connect._tcp.local.", "_adb._tcp.local."], L())
+        time.sleep(wait)
+    finally:
+        zc.close()
+    return list(dict.fromkeys(found))
+
+
+def sweep_subnet(port=5555, workers=128, timeout=0.4):
+    """IPs in our /24 with `port` open (tablet on the same phone hotspot)."""
+    me = local_ip()
+    if me.count(".") != 3:
+        return []
+    base = me.rsplit(".", 1)[0]
+    hosts = [f"{base}.{i}" for i in range(1, 255) if f"{base}.{i}" != me]
+
+    def probe(ip):
+        try:
+            with socket.create_connection((ip, port), timeout=timeout):
+                return ip
+        except OSError:
+            return None
+    with cf.ThreadPoolExecutor(workers) as ex:
+        return [ip for ip in ex.map(probe, hosts) if ip]
 
 
 def scan_ports(ip, lo=30000, hi=50000, workers=256, timeout=0.25):
@@ -343,7 +432,8 @@ class MacSender:
         return st == 200, f"HTTP {st}"
 
 
-SENDERS = {"server": ServerSender, "tablet": TabletSender, "mac": MacSender}
+SENDERS = {"server": ServerSender, "tablet": TabletSender, "mac": MacSender,
+           "hotspot": TabletSender}     # mode 4: same as TABLET, Pi + tablet on phone hotspot
 
 
 class SenderLoop:
