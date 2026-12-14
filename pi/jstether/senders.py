@@ -239,15 +239,27 @@ class MacSender:
         self.macs = {}
         self.zc = None
         self._hb = 0
+        self._zc_try = 0
         self._start_discovery()
 
     def _start_discovery(self):
+        """Bonjour browse for the Mac app. Network may not be up yet at boot:
+        failures are retried every 15 s from target(), never fatal."""
+        if self.zc is not None or time.time() - self._zc_try < 15:
+            return
+        self._zc_try = time.time()
         try:
             from zeroconf import ServiceBrowser, ServiceStateChange, Zeroconf
         except ImportError:
             log.warning("python3-zeroconf missing: Mac must be set manually")
+            self._zc_try = float("inf")
             return
-        self.zc = Zeroconf()
+        try:
+            zc = Zeroconf()
+        except Exception as e:
+            log.warning("Bonjour not ready (%s), retry in 15 s", e)
+            return
+        self.zc = zc
 
         def on_change(zeroconf, service_type, name, state_change):
             short = name.replace("." + SERVICE, "")
@@ -261,9 +273,18 @@ class MacSender:
                     self.macs[short] = (v4[0], info.port, time.time())
                     log.info("Mac found: %s %s:%s", short, v4[0], info.port)
 
-        ServiceBrowser(self.zc, SERVICE, handlers=[on_change])
+        try:
+            ServiceBrowser(self.zc, SERVICE, handlers=[on_change])
+        except Exception as e:
+            log.warning("Bonjour browse failed (%s), retry in 15 s", e)
+            try:
+                self.zc.close()
+            except Exception:
+                pass
+            self.zc = None
 
     def target(self):
+        self._start_discovery()
         man = (config.load()["mac"].get("manual") or "").strip()
         if man:
             host, _, port = man.rpartition(":") if ":" in man else (man, "", "47800")
