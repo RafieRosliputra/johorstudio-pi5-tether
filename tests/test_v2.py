@@ -148,6 +148,7 @@ def test_modectl_and_net_dryrun(env):
         out = subprocess.run([sys.executable, "-m", "jstether.net", "apply", mode], env=e2,
                              capture_output=True, text=True, check=True).stdout
         assert needle in out, out
+        assert "rfkill unblock wifi" in out and "radio wifi on" in out, out   # rafi 2026-12-14 fix
         assert "abcdefgh" not in out and "johorstudio" not in out     # psk masked in logs
     dns = (tmp / "dnsmasq/jstether.conf").read_text()
     assert "tether.local" in dns

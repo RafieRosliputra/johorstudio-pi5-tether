@@ -7,6 +7,7 @@ Wants=NetworkManager.service
 Type=oneshot
 RemainAfterExit=yes
 Environment=PYTHONPATH=/opt/jstether
+ExecStartPre=-/usr/sbin/rfkill unblock wifi
 ExecStartPre=/bin/sleep 2
 ExecStart=/usr/bin/python3 -m jstether.net apply
 TimeoutStartSec=120

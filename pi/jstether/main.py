@@ -118,6 +118,9 @@ def main():
             ctx["netwatch"] = nw
             start(nw.run, "netwatch")
             Beacon(state).start()
+    if mode not in config.CLIENT_MODES:
+        from .net import APWatch
+        start(APWatch(state, mode).run, "apwatch")
     log.info("JohorStudio Tether v2 running, mode=%s", mode)
 
     from . import webui

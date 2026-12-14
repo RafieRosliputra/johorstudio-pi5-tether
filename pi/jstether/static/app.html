@@ -187,6 +187,7 @@ function rows(s){
     ['Ruang', `<b>${s.free_gb!=null? s.free_gb+' GB':'-'}</b>`],
     ['Suhu', `<b>${s.temp_c!=null? s.temp_c+'°C':'-'}</b>`],
     ['IP', `<b>${s.ip||'-'}</b>`],
+    ['WiFi', `<b class="${(s.wifi||'').startsWith('AP TIADA')?'bad':''}">${s.wifi||s.uplink||'-'}</b>`],
     ['Ralat', `<b class="bad">${s.error||s.last_error||''}</b>`],
   ];
   return r.map(([a,b])=>`<div class="row"><span>${a}</span>${b}</div>`).join('');

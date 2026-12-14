@@ -10,6 +10,7 @@ hotspot: same WiFi as server (Pi joins phone hotspot); tablet joins it too.
 """
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -48,6 +49,62 @@ def wifi_profiles():
     return names
 
 
+def sh(*cmd, timeout=30):
+    if config.DRYRUN:
+        print("DRYRUN:", " ".join(cmd))
+        return 0, ""
+    try:
+        p = subprocess.run(list(cmd), capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout + p.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+
+
+def wlan_state():
+    rc, out = nm("-t", "-f", "DEVICE,STATE", "dev")
+    for line in out.splitlines():
+        p = line.split(":")
+        if len(p) >= 2 and p[0] == "wlan0":
+            return p[1]
+    return "missing"
+
+
+def rfkill_soft_blocked():
+    rc, out = sh("rfkill", "list", "wifi")
+    return "Soft blocked: yes" in out
+
+
+def radio_on(wait_s=30):
+    """Pi OS keeps WiFi soft-blocked (rfkill) until a country is set. Found on Rafi's
+    Pi 5 (2026-12-14): rfkill soft-blocked -> wlan0 'unavailable' -> jst-ap never came up.
+    Fix every boot: persist country MY once, rfkill unblock, NM radio on, wait for wlan0."""
+    marker = config.STATE / "wifi-country-MY"
+    if not marker.exists() and not config.DRYRUN and shutil.which("raspi-config"):
+        rc, out = sh("raspi-config", "nonint", "do_wifi_country", "MY", timeout=60)
+        log.info("raspi-config do_wifi_country MY -> %s %s", rc, out[-120:])
+        if rc == 0:
+            config.STATE.mkdir(parents=True, exist_ok=True)
+            marker.write_text("1\n")
+    sh("rfkill", "unblock", "wifi")
+    nm("radio", "wifi", "on")
+    if config.DRYRUN:
+        return True
+    t0 = time.time()
+    while time.time() - t0 < wait_s:
+        st = wlan_state()
+        if st not in ("unavailable", "missing"):
+            return True
+        time.sleep(1)
+    log.error("wlan0 still %s after %ss (rfkill soft-blocked=%s)", wlan_state(), wait_s,
+              rfkill_soft_blocked())
+    return False
+
+
+def ap_active():
+    rc, out = nm("-t", "-f", "NAME,DEVICE", "con", "show", "--active")
+    return any(l.split(":")[0] == "jst-ap" for l in out.splitlines())
+
+
 def write_dns(captive):
     DNSMASQ_DIR.mkdir(parents=True, exist_ok=True)
     if captive:
@@ -75,14 +132,21 @@ def make_ap(name, ssid, psk, band="a", channel=36):
     nm(*args, check=True)
 
 
-def up_ap(name, ssid, psk, band="a", channel=36):
+def up_ap(name, ssid, psk, band="a", channel=36, tries=3):
     make_ap(name, ssid, psk, band, channel)
-    rc, out = nm("con", "up", name, check=True)
-    if rc and band == "a":
-        log.warning("5 GHz AP failed (%s), falling back to 2.4 GHz", out)
-        make_ap(name, ssid, psk, "bg")
+    for i in range(tries):
+        radio_on(15)
         rc, out = nm("con", "up", name, check=True)
-    return rc == 0
+        if rc == 0:
+            return True
+        if band == "a":
+            log.warning("5 GHz AP failed (%s), falling back to 2.4 GHz", out)
+            band = "bg"
+            make_ap(name, ssid, psk, "bg")
+            continue
+        log.warning("AP up failed (try %d/%d): %s", i + 1, tries, out)
+        time.sleep(5)
+    return False
 
 
 def make_client(name, ssid, psk, prio):
@@ -122,6 +186,7 @@ def usb_uplink():
 def apply(mode=None):
     mode = mode or config.get_mode()
     cfg = config.load()
+    radio_on()
     if not config.DRYRUN:
         subprocess.call(["iw", "reg", "set", "MY"], stderr=subprocess.DEVNULL)
     others = [n for n in wifi_profiles() if n not in OURS]
@@ -146,6 +211,26 @@ def apply(mode=None):
     return True
 
 
+class APWatch:
+    """SETUP / TABLET / MAC: keep the Pi's own WiFi up. Every 15 s: if jst-ap is not
+    active (rfkill, driver hiccup, boot race) bring it back and report it in the UI."""
+
+    def __init__(self, state, mode):
+        self.state, self.mode = state, mode
+
+    def run(self):
+        time.sleep(20)
+        while not self.state.stopping:
+            if ap_active():
+                self.state.set(wifi="AP OK")
+            else:
+                st, blk = wlan_state(), rfkill_soft_blocked()
+                self.state.set(wifi=f"AP TIADA (wlan0 {st}, rfkill block={blk}) - cuba semula")
+                log.warning("jst-ap not active (wlan0 %s, rfkill %s): re-applying", st, blk)
+                apply(self.mode)
+            time.sleep(15)
+
+
 class NetWatch:
     """Mode SERVER: rescue AP when no uplink; AP alongside USB-tethering."""
 
@@ -165,6 +250,8 @@ class NetWatch:
         while not self.state.stopping:
             t0, rescue = self.t0, self.rescue
             cfg = config.load()
+            if wlan_state() in ("unavailable", "missing"):
+                radio_on(10)
             wl, usb = wlan_connected(), usb_uplink()
             self.state.set(uplink=wl or usb, rescue=rescue)
             if usb and not wl and not rescue:

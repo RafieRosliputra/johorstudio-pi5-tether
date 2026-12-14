@@ -71,6 +71,18 @@ if [ -d /etc/cloud ]; then touch /etc/cloud/cloud-init.disabled; fi
 systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 systemctl mask apt-daily.timer apt-daily-upgrade.timer man-db.timer 2>/dev/null || true
 
+# --- WiFi: never ship soft-blocked (rafi 2026-12-14: JSTETHER-SETUP not visible) -----
+install -d /var/lib/systemd/rfkill
+for f in /var/lib/systemd/rfkill/*wlan; do [ -f "$f" ] && echo 0 > "$f"; done
+raspi-config nonint do_wifi_country MY 2>/dev/null || true      # best effort in chroot; repeated at runtime
+
+# --- keyboard US (UK default types ~ for |) ------------------------------------------
+sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="us"/' /etc/default/keyboard 2>/dev/null || \
+    printf 'XKBMODEL="pc105"\nXKBLAYOUT="us"\nXKBVARIANT=""\nXKBOPTIONS=""\n' > /etc/default/keyboard
+
+# --- power: rafi uses a normal PD charger, wants full USB current (risk: undervoltage) ---
+grep -q '^usb_max_current_enable=1' "$BOOT/config.txt" || echo 'usb_max_current_enable=1' >> "$BOOT/config.txt"
+
 # --- defaults ---------------------------------------------------------------------
 echo tether > /etc/hostname
 sed -i 's/^127\.0\.1\.1.*/127.0.1.1\ttether/' /etc/hosts
