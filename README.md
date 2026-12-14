@@ -87,7 +87,7 @@ Nama fail: Sony hantar `capt0000.jpg` setiap kali, jadi Pi namakan `JST_<tarikh>
 - UI → System → **Lihat log**, atau `journalctl -u jstether -f`
 - `TIADA KAMERA`: semak PC Remote + kabel + port biru; tunggu 4 s selepas cabut-cucuk.
 - WiFi AP gagal 5 GHz → Pi cuba 2.4 GHz sendiri. Paksa 2.4: UI → Network → Band.
-- PSU 5V3A / power bank: USB Pi terhad 600 mA. Kamera mesti *USB Power Supply Off*.
+- Had 5V/5A dibypass (Rafi guna charger PD biasa): image set `usb_max_current_enable=1` dalam config.txt, dan boot pertama set EEPROM `PSU_MAX_CURRENT=5000` (setting EEPROM lain dikekalkan; aktif selepas reboot kedua). Risiko: undervoltage → Pi reboot / SD rosak bila beban USB tinggi. Kamera tetap *USB Power Supply Off*.
 
 ## 8. Dev
 ```

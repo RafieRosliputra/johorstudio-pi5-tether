@@ -6,6 +6,7 @@ Escape hatches into SETUP (rafi: 'macam ELRS'):
      cleared by the daemon once uptime passes 15 s)
 """
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -69,9 +70,48 @@ def ensure_key():
     subprocess.call(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "jstether", "-f", str(key)])
 
 
+def ensure_psu_5a():
+    """rafi 2026-12-14: run from a normal PD charger without the 5V/5A warning/limit.
+    config.txt gets usb_max_current_enable=1 (image); the EEPROM needs PSU_MAX_CURRENT=5000.
+    Keeps every other EEPROM setting, staged with rpi-eeprom-config --apply (active after
+    the next reboot). Risk accepted by rafi: undervoltage -> reboot / SD corruption."""
+    cmd = os.environ.get("JST_EEPROM_CMD") or shutil.which("rpi-eeprom-config")
+    if not cmd or (config.DRYRUN and not os.environ.get("JST_EEPROM_CMD")):
+        return "skip"
+    marker = config.STATE / "psu-5a-applied"
+    if marker.exists():
+        return "done"
+    cur = subprocess.run([cmd], capture_output=True, text=True).stdout
+    if not cur.strip():
+        log.warning("rpi-eeprom-config gave no config, PSU_MAX_CURRENT not set")
+        return "fail"
+    if "PSU_MAX_CURRENT=5000" in cur.replace(" ", ""):
+        config.STATE.mkdir(parents=True, exist_ok=True)
+        marker.write_text("already\n")
+        return "already"
+    lines = [l for l in cur.splitlines() if not l.strip().upper().startswith("PSU_MAX_CURRENT")]
+    if not any(l.strip().lower() == "[all]" for l in lines):
+        lines.insert(0, "[all]")
+    lines.append("PSU_MAX_CURRENT=5000")
+    tmp = config.STATE / "eeprom-psu.conf"
+    config.STATE.mkdir(parents=True, exist_ok=True)
+    tmp.write_text("\n".join(lines) + "\n")
+    rc = subprocess.call([cmd, "--apply", str(tmp)])
+    if rc == 0:
+        marker.write_text("applied\n")
+        log.info("EEPROM PSU_MAX_CURRENT=5000 staged (active after next reboot)")
+        return "applied"
+    log.error("rpi-eeprom-config --apply failed rc=%s", rc)
+    return "fail"
+
+
 def main():
     logging.basicConfig(level="INFO", format="jstether-early: %(message)s")
     ensure_key()
+    try:
+        ensure_psu_5a()
+    except Exception as e:          # never block boot on this
+        log.error("psu 5A: %s", e)
     n = bump_bootcount()
     reason = None
     if n >= CYCLES:

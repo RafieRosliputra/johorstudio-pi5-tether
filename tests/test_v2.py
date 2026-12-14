@@ -379,3 +379,23 @@ def test_setup_offers_mode_4(env):
         assert wait(lambda: (tmp / "boot/jstether/mode").read_text().strip() == "hotspot", 5)
     finally:
         p.terminate()
+
+
+def test_psu_5a_eeprom_keeps_other_settings(env):
+    """rafi: bypass 5V/5A limit -> EEPROM PSU_MAX_CURRENT=5000, other keys kept, only once."""
+    e, tmp = env
+    fake = tmp / "rpi-eeprom-config"
+    fake.write_text("""#!/bin/sh
+if [ "$1" = "--apply" ]; then cp "$2" "%s/applied.conf"; echo applied; exit 0; fi
+printf '[all]\\nBOOT_UART=1\\nBOOT_ORDER=0xf61\\nPSU_MAX_CURRENT=3000\\n'
+""" % tmp)
+    fake.chmod(0o755)
+    e = dict(e, JST_EEPROM_CMD=str(fake))
+    set_mode(tmp, "setup")
+    subprocess.run([sys.executable, "-m", "jstether.early"], env=e, check=True, capture_output=True)
+    conf = (tmp / "applied.conf").read_text()
+    assert "BOOT_ORDER=0xf61" in conf and "BOOT_UART=1" in conf
+    assert conf.count("PSU_MAX_CURRENT") == 1 and "PSU_MAX_CURRENT=5000" in conf
+    (tmp / "applied.conf").unlink()
+    subprocess.run([sys.executable, "-m", "jstether.early"], env=e, check=True, capture_output=True)
+    assert not (tmp / "applied.conf").exists()          # second boot: not re-applied
