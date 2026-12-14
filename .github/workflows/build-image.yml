@@ -42,7 +42,8 @@ jobs:
 
   image:
     needs: test
-    runs-on: ubuntu-latest
+    # arm-runner needs qemu-user-static (gone from newer ubuntu images)
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
