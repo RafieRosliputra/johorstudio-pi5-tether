@@ -13,13 +13,17 @@ apt-get update
 
 # required
 apt-get install -y --no-install-recommends \
-    gphoto2 python3-gphoto2 python3-zeroconf python3-pil python3-pip python3-cffi \
+    gphoto2 python3-zeroconf python3-pil python3-pip python3-cffi \
     libvips-tools webp adb rclone avahi-daemon dnsmasq-base iw rfkill i2c-tools \
     openssh-client network-manager ca-certificates curl
 # libvips runtime name differs between releases
 apt-get install -y --no-install-recommends libvips42t64 || apt-get install -y --no-install-recommends libvips42
 
 pip3 install --break-system-packages --no-cache-dir pyvips luma.oled
+# python-gphoto2 binary wheel from PyPI (not piwheels): bundles libgphoto2 2.5.34,
+# newer than Debian trixie's 2.5.31 and the version sonyTether runs on the A7R III.
+pip3 install --break-system-packages --no-cache-dir --only-binary :all: \
+    --index-url https://pypi.org/simple gphoto2==2.6.4
 
 # optional: Tailscale (remote access in mode SERVER). Never fail the build on it.
 if curl -fsSL https://tailscale.com/install.sh -o /tmp/ts.sh; then
@@ -34,6 +38,7 @@ find /opt/jstether -name __pycache__ -prune -exec rm -rf {} +
 install -m 755 "$SRC/pi/bin/jstether-mode" /usr/local/bin/jstether-mode
 for u in "$SRC"/pi/systemd/*; do install -m 644 "$u" /etc/systemd/system/; done
 PYTHONPATH=/opt/jstether python3 -c "import jstether.main, jstether.webui, jstether.senders, jstether.net, jstether.early, gphoto2, pyvips, zeroconf; print('v2 imports ok', pyvips.version(0), pyvips.version(1))"
+python3 -c "import gphoto2 as gp; v = gp.gp_library_version(gp.GP_VERSION_SHORT)[0]; print('python-gphoto2', gp.__version__, 'libgphoto2', v); assert v == '2.5.34', v"
 gphoto2 --version | head -3
 rclone version | head -1
 adb version | head -1

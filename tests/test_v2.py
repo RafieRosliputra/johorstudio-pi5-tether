@@ -281,7 +281,8 @@ def test_tablet_mode_adb(env):
         assert got, (tmp / "daemon.log").read_text()
         assert "/sdcard/DCIM/JSTether/" in str(got[0])
         calls = (tmp / "adb.calls").read_text()
-        assert "MEDIA_SCANNER_SCAN_FILE" in calls
+        assert "content call --uri content://media --method scan_file --arg /sdcard/DCIM/JSTether/" in calls
+        assert "MEDIA_SCANNER_SCAN_FILE" not in calls          # fallback not needed
         r = api(url, "/api/tablet/pair", {"ip": "10.42.0.23", "port": "41234", "code": "123456"})
         assert r["ok"]
     finally:

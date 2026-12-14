@@ -204,9 +204,19 @@ class TabletSender:
         if rc != 0 or "error" in out.lower():
             self.serial = None
             return False, out[-300:]
-        run([self.adb, "-s", s, "shell", "am", "broadcast", "-a",
-             "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{remote}"], 20)
+        self.media_scan(s, remote)
         return True, out[-120:]
+
+    def media_scan(self, serial, remote):
+        """Make the file show in Gallery. MediaStore provider method 'scan_file'
+        (what scrcpy uses since 2026); old broadcast only as fallback."""
+        rc, out = run([self.adb, "-s", serial, "shell", "content", "call", "--uri", "content://media",
+                       "--method", "scan_file", "--arg", remote], 20)
+        if rc == 0 and "error" not in out.lower() and "exception" not in out.lower():
+            return "scan_file"
+        run([self.adb, "-s", serial, "shell", "am", "broadcast", "-a",
+             "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{remote}"], 20)
+        return "broadcast"
 
     def pair(self, ip, port, code):
         rc, out = run([self.adb, "pair", f"{ip}:{port}", str(code)], 30)

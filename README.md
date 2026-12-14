@@ -21,6 +21,7 @@ v1 (A7R II → Mac sahaja) ada dalam `legacy/v1/`.
 5. Masukkan SD ke Pi, cucuk kuasa (PSU rasmi 27 W).
 
 ## 2. Kamera (sekali sahaja)
+- MENU → Network → **Ctrl w/ Smartphone → Off** (Sony: matikan sebelum PC Remote)
 - MENU → Setup → **USB Connection → PC Remote**
 - MENU → Setup → PC Remote Settings → **Still Img. Save Dest. → PC+Camera** (salinan kekal dalam SD kamera)
 - MENU → Setup → PC Remote Settings → **RAW+J PC Save Img → JPEG Only** (jika shoot RAW+JPEG)
