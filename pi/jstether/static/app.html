@@ -98,6 +98,12 @@
     <label>Kod 6 digit</label><input id="pcode">
     <button class="btn" onclick="pair()">Pair</button>
   </div>
+  <div class="card"><b>Pilih tablet penerima</b>
+    <p class="note">Hanya tablet yang dah dipair dengan Pi akan muncul "online". Tick satu atau lebih; gambar dihantar ke semua yang ditick. Tiada tick = tablet pertama yang dijumpai.</p>
+    <div id="tabList"><p class="note">Tekan "Cari tablet".</p></div>
+    <button class="btn gray" onclick="findTablets()">Cari tablet</button>
+    <button class="btn" onclick="saveTargets()">Simpan pilihan</button>
+  </div>
   <div class="card">
     <label>IP tetap (kosong = auto)</label><input data-k="tablet.ip">
     <label>Port ADB</label><input data-k="tablet.port" type="number">
@@ -172,6 +178,20 @@ async function save(){
 function toSetup(){ if (confirm('Masuk SETUP dan reboot?')) post('/api/mode', {mode:'setup'}); }
 function backlog(){ post('/api/backlog').then(r => r.ok && toast('Baki dihantar: '+r.queued)); }
 function pair(){ post('/api/tablet/pair', {ip: pip.value, port: pport.value, code: pcode.value}); }
+async function findTablets(){
+  tabList.innerHTML = '<p class="note">Mencari… (sehingga 30 s)</p>';
+  const r = await fetch('/api/tablets',{method:'POST',body:JSON.stringify({pin:PIN})}).then(r=>r.json()).catch(e=>({ok:false}));
+  if (!r.ok) { tabList.innerHTML = '<p class="bad">Gagal cari tablet</p>'; return; }
+  if (!r.tablets.length) { tabList.innerHTML = '<p class="note">Tiada tablet. Pair dulu (di atas), pastikan Wireless debugging ON.</p>'; return; }
+  tabList.innerHTML = r.tablets.map(t => `<label style="display:flex;gap:10px;align-items:center;font-weight:400;color:var(--ink)">
+    <input type="checkbox" style="width:auto" value="${t.serial}" ${t.selected?'checked':''}>
+    <span><b>${t.model}</b> · ${t.serial}<br><span class="${t.online?'ok':'bad'}">${t.online?'online':'offline'}</span> ${t.ip||''}</span></label>`).join('');
+}
+async function saveTargets(){
+  const sel = [...tabList.querySelectorAll('input[type=checkbox]:checked')].map(x=>x.value);
+  const r = await post('/api/config', {config:{tablet:{targets: sel}}});
+  if (r.ok) toast('Tablet dipilih: ' + (sel.length || 'auto (pertama dijumpai)'));
+}
 function syncTime(){ post('/api/time', {epoch_ms: Date.now()}); }
 async function loadLog(){ log.textContent = await fetch('/api/log').then(r=>r.text()); }
 function rows(s){

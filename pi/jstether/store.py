@@ -88,13 +88,23 @@ class Store:
             self.db.commit()
             return cur.rowcount
 
-    def next_pending(self, dest):
+    @staticmethod
+    def _like(mode):
+        # 'tablet' covers 'tablet' and every 'tablet#<serial>'
+        return "(s.dest=? OR s.dest LIKE ?)", (mode, mode + "#%")
+
+    def next_pending(self, mode, exclude=()):
+        w, args = self._like(mode)
+        ex = ""
+        if exclude:
+            ex = " AND s.dest NOT IN (%s)" % ",".join("?" * len(exclude))
+            args = args + tuple(exclude)
         with self.lock:
             return self.db.execute(
-                "SELECT p.*, s.tries FROM sends s JOIN photos p ON p.id=s.photo_id "
-                "WHERE s.dest=? AND s.state='pending' "
-                "AND (p.kind!='jpg' OR p.webp IS NOT NULL) ORDER BY p.id LIMIT 1",
-                (dest,)).fetchone()
+                "SELECT p.*, s.tries, s.dest FROM sends s JOIN photos p ON p.id=s.photo_id "
+                f"WHERE {w} AND s.state='pending'{ex} "
+                "AND (p.kind!='jpg' OR p.webp IS NOT NULL) ORDER BY p.id, s.dest LIMIT 1",
+                args).fetchone()
 
     def mark(self, pid, dest, ok, err=None):
         with self.lock:
@@ -106,16 +116,18 @@ class Store:
                                 "WHERE photo_id=? AND dest=?", ((err or "")[:300], pid, dest))
             self.db.commit()
 
-    def counts(self, dest):
+    def counts(self, mode):
+        w, args = self._like(mode)
         with self.lock:
-            rows = self.db.execute("SELECT state, COUNT(*) n FROM sends WHERE dest=? GROUP BY state",
-                                   (dest,)).fetchall()
+            rows = self.db.execute(f"SELECT state, COUNT(*) n FROM sends s WHERE {w} GROUP BY state",
+                                   args).fetchall()
             return {r["state"]: r["n"] for r in rows}
 
-    def last_error(self, dest):
+    def last_error(self, mode):
+        w, args = self._like(mode)
         with self.lock:
-            r = self.db.execute("SELECT last_error FROM sends WHERE dest=? AND state='pending' "
-                                "AND last_error IS NOT NULL ORDER BY photo_id LIMIT 1", (dest,)).fetchone()
+            r = self.db.execute(f"SELECT last_error FROM sends s WHERE {w} AND state='pending' "
+                                "AND last_error IS NOT NULL ORDER BY photo_id LIMIT 1", args).fetchone()
             return r["last_error"] if r else None
 
     def recent(self, n=50):

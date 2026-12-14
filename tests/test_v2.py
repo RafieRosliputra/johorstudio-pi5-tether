@@ -329,7 +329,7 @@ def test_mac_mode_http_and_raw_pairing(env):
         origs = sorted(x.name for x in (tmp / "data").rglob("orig/*"))
         assert len(origs) == 2 and origs[0][:-4] == origs[1][:-4], origs   # same JST_<day>_0001
         shoot(tmp, "capt0000.jpg")
-        assert wait(lambda: len(got) == 2, 30)
+        assert wait(lambda: len(got) == 2, 30), (tmp / "daemon.log").read_text()[-3000:]
         assert len({n for n in got}) == 2                                    # unique names
     finally:
         p.terminate()
@@ -399,3 +399,84 @@ printf '[all]\\nBOOT_UART=1\\nBOOT_ORDER=0xf61\\nPSU_MAX_CURRENT=3000\\n'
     (tmp / "applied.conf").unlink()
     subprocess.run([sys.executable, "-m", "jstether.early"], env=e, check=True, capture_output=True)
     assert not (tmp / "applied.conf").exists()          # second boot: not re-applied
+
+
+FAKE_ADB_MULTI = r"""#!/bin/sh
+# fake adb with 2 paired tablets (TAB-A .23, TAB-B .24) and 1 unpaired phone (.25)
+D="$FAKE_TABLET"
+echo "$@" >> "$D/../adb.calls"
+sn() { case "$1" in 10.42.0.23:5555) echo TAB-A;; 10.42.0.24:5555) echo TAB-B;; esac; }
+case "$1" in
+  devices) echo "List of devices attached"
+           for a in 10.42.0.23:5555 10.42.0.24:5555; do [ -f "$D/../c_$a" ] && printf '%s\tdevice\n' "$a"; done
+           [ -f "$D/../c_10.42.0.25:5555" ] && printf '10.42.0.25:5555\tunauthorized\n'; exit 0;;
+  connect) case "$2" in 10.42.0.23:5555|10.42.0.24:5555|10.42.0.25:5555)
+             [ -f "$D/../offline_$2" ] || touch "$D/../c_$2";; esac; exit 0;;
+  -s) A="$2"; shift 2
+      case "$1" in
+        push) S=$(sn "$A"); mkdir -p "$D/$S$(dirname "$3")"; cp "$2" "$D/$S$3" && echo "1 file pushed"; exit $?;;
+        shell) [ "$2" = getprop ] && [ "$3" = ro.serialno ] && sn "$A"
+               [ "$2" = getprop ] && [ "$3" = ro.product.model ] && echo "SM-T$(sn "$A")"; exit 0;;
+      esac;;
+esac
+exit 0
+"""
+
+
+def test_multi_tablet_selection(env):
+    """rafi: UI lists paired tablets, tick which ones get photos (by serial, not IP)."""
+    e, tmp = env
+    tab = tmp / "tablet"
+    tab.mkdir()
+    adb = tmp / "adb"
+    adb.write_text(FAKE_ADB_MULTI)
+    adb.chmod(0o755)
+    leases = tmp / "leases"
+    leases.write_text("1 a 10.42.0.23 x *\n1 b 10.42.0.24 y *\n1 c 10.42.0.25 z *\n")
+    write_cfg(tmp, {"tablet": {"scan": False}})
+    set_mode(tmp, "tablet")
+    e = dict(e, JST_ADB=str(adb), JST_LEASES=str(leases), FAKE_TABLET=str(tab), JST_NO_MDNS="1")
+    p, url = start_daemon(e, tmp)
+    try:
+        r = api(url, "/api/tablets", {})
+        found = {t["serial"]: t for t in r["tablets"]}
+        assert set(found) == {"TAB-A", "TAB-B"}, r                 # unpaired phone not listed
+        assert found["TAB-A"]["model"] == "SM-TTAB-A" and found["TAB-A"]["online"]
+        assert api(url, "/api/config", {"config": {"tablet": {"targets": ["TAB-A", "TAB-B"]}}})["ok"]
+        shoot(tmp, "capt0000.jpg")
+        assert wait(lambda: len(list(tab.rglob("*.webp"))) == 2, 30), (tmp / "daemon.log").read_text()
+        assert list((tab / "TAB-A").rglob("*.webp")) and list((tab / "TAB-B").rglob("*.webp"))
+        # only TAB-B ticked; TAB-A gets nothing new
+        assert api(url, "/api/config", {"config": {"tablet": {"targets": ["TAB-B"]}}})["ok"]
+        shoot(tmp, "capt0000.jpg")
+        assert wait(lambda: len(list((tab / "TAB-B").rglob("*.webp"))) == 2, 30)
+        assert len(list((tab / "TAB-A").rglob("*.webp"))) == 1
+        assert wait(lambda: api(url, "/api/status").get("pending") == 0, 10)
+    finally:
+        p.terminate()
+
+
+def test_offline_tablet_does_not_block_other(env):
+    e, tmp = env
+    tab = tmp / "tablet"
+    tab.mkdir()
+    adb = tmp / "adb"
+    adb.write_text(FAKE_ADB_MULTI)
+    adb.chmod(0o755)
+    (tmp / "offline_10.42.0.24:5555").touch()                      # TAB-B switched off
+    leases = tmp / "leases"
+    leases.write_text("1 a 10.42.0.23 x *\n1 b 10.42.0.24 y *\n")
+    write_cfg(tmp, {"tablet": {"scan": False, "targets": ["TAB-A", "TAB-B"]}})
+    set_mode(tmp, "tablet")
+    e = dict(e, JST_ADB=str(adb), JST_LEASES=str(leases), FAKE_TABLET=str(tab), JST_NO_MDNS="1")
+    p, url = start_daemon(e, tmp)
+    try:
+        for _ in range(2):
+            shoot(tmp, "capt0000.jpg")
+            time.sleep(1.5)
+        assert wait(lambda: len(list((tab / "TAB-A").rglob("*.webp"))) == 2, 30), (tmp / "daemon.log").read_text()
+        assert wait(lambda: api(url, "/api/status").get("pending") == 2, 10)      # waiting for TAB-B
+        (tmp / "offline_10.42.0.24:5555").unlink()                              # TAB-B back
+        assert wait(lambda: len(list((tab / "TAB-B").rglob("*.webp"))) == 2, 90), (tmp / "daemon.log").read_text()[-2000:]
+    finally:
+        p.terminate()

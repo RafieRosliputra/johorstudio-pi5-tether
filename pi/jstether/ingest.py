@@ -46,6 +46,15 @@ class Ingest:
         return f"{day}-{ev}" if ev else day
 
     def accept(self, src, cam_name):
+        """Never raises: one bad file must not stop the ingest thread."""
+        try:
+            return self._accept(src, cam_name)
+        except Exception as e:
+            log.exception("accept %s failed: %s", cam_name, e)
+            self.state.set(error=f"gagal simpan {cam_name}: {e}")
+            return None
+
+    def _accept(self, src, cam_name):
         """Move a finished file from the camera into /data/<day>/orig and queue it."""
         src = Path(src)
         cfg = config.load()
@@ -84,7 +93,8 @@ class Ingest:
         mode = config.get_mode()
         if mode in config.SENDER_MODES:
             if kind == "jpg" or (kind == "raw" and cfg.get("send_raw")):
-                self.store.enqueue(pid, mode)
+                for d in config.dests_for(mode, cfg):
+                    self.store.enqueue(pid, d)
         self.state.set(last_file=dest.name, last_time=now, error=None)
         self.state.bump("shots")
         log.info("saved %s (%s, %.1f MB)", dest, kind, dest.stat().st_size / 1e6)

@@ -36,7 +36,8 @@ DEFAULTS = {
         "folder": "JSTether",
         "beacon_url": "",            # optional: POST {"ip":..} here every 30 s
     },
-    "tablet": {"ip": "", "port": 5555, "folder": "/sdcard/DCIM/JSTether", "scan": True},
+    "tablet": {"ip": "", "port": 5555, "folder": "/sdcard/DCIM/JSTether", "scan": True,
+               "targets": []},          # serials ticked in UI; empty = first paired tablet
     "mac": {"manual": ""},           # "ip:port" when Bonjour is blocked
     "webp": {"q": 50, "max_px": 0, "effort": 2},
     "send_raw": False,
@@ -116,6 +117,16 @@ def strip_masked(patch):
     if isinstance(patch, list):
         return [strip_masked(v) for v in patch]
     return patch
+
+
+def dests_for(mode, cfg=None):
+    """Queue destinations for a new photo: one per ticked tablet in TABLET/HOTSPOT."""
+    if mode in ("tablet", "hotspot"):
+        cfg = cfg or load()
+        t = [x for x in (cfg["tablet"].get("targets") or []) if x]
+        if t:
+            return [f"{mode}#{x}" for x in t]
+    return [mode]
 
 
 def get_mode():

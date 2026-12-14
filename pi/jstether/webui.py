@@ -160,9 +160,25 @@ def make_handler(ctx):
             if p == "/api/backlog":
                 if mode not in config.SENDER_MODES:
                     return self._json({"ok": False, "error": "SETUP tiada destinasi"}, 400)
-                n = store.enqueue_backlog(mode, config.load().get("send_raw"))
+                cfg = config.load()
+                n = sum(store.enqueue_backlog(d, cfg.get("send_raw")) for d in config.dests_for(mode, cfg))
                 ctx["send_wake"].set()
                 return self._json({"ok": True, "queued": n})
+            if p == "/api/tablets":
+                tab = ctx.get("tablet")
+                if not tab:
+                    from .senders import TabletSender
+                    tab = TabletSender(state)
+                found = tab.discover(deep=bool(body.get("deep", True)))
+                known = tab.known()
+                targets = config.load()["tablet"].get("targets") or []
+                out = []
+                for sn in sorted(set(known) | set(found) | set(targets)):
+                    k = dict(known.get(sn, {}), **found.get(sn, {}))
+                    out.append({"serial": sn, "model": k.get("model", "?"), "ip": k.get("ip", ""),
+                                "online": sn in found, "selected": sn in targets,
+                                "seen": k.get("seen")})
+                return self._json({"ok": True, "tablets": out})
             if p == "/api/tablet/pair":
                 tab = ctx.get("tablet")
                 if not tab:

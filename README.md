@@ -50,6 +50,7 @@ v1 (A7R II → Mac sahaja) ada dalam `legacy/v1/`.
 2. Tablet: Developer options → **Wireless debugging** ON → "Pair device with pairing code".
 3. UI Pi → **Tablet** → isi IP, port pairing, kod 6 digit → **Pair** (sekali sahaja).
 4. Pi cari port wireless debugging sendiri dan kunci ke **5555**. Lepas tablet reboot: ON semula Wireless debugging (atau pasang app *adb-auto-enable*, Android 14+).
+- **Pilih tablet:** Setting → Tablet → **Cari tablet** → tick satu atau lebih → **Simpan pilihan**. Pi kenal tablet ikut serial Android (bukan IP), jadi IP berubah tak apa. Tablet yang belum pair tak akan muncul "online". Tiada tick = tablet pertama dijumpai. Tablet yang offline tak halang yang lain; gambar untuknya menunggu sampai ia online.
 - Kabel USB tablet → Pi pun jalan (tiada pairing).
 - **App Android tak perlu.** Galeri web: `http://tether.local/gallery`.
 

@@ -139,79 +139,69 @@ def lease_ips():
 
 
 class TabletSender:
+    """ADB push to one or more paired tablets.
+
+    Which tablet? Only tablets paired with this Pi accept `adb connect` (others answer
+    'unauthorized'). Rafi ticks the tablets he wants in UI -> Tablet ("Cari tablet");
+    they are stored by their Android serial (ro.serialno), so a changing IP doesn't matter.
+    No tablet ticked -> the first paired tablet found (old behaviour)."""
     name = "tablet"
 
     def __init__(self, state):
         self.state = state
         self.adb = os.environ.get("JST_ADB") or shutil.which("adb") or "adb"
-        self.serial = None
         self._last_scan = 0
+        self._sn = {}                       # adb address -> serialno (cache)
 
+    # ---------------------------------------------------------------- adb basics
     def _devices(self):
         rc, out = run([self.adb, "devices"], 15)
         return [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("device")]
 
     def _try(self, ip, port):
-        serial = f"{ip}:{port}"
-        run([self.adb, "connect", serial], 10)
-        return serial if serial in self._devices() else None
+        addr = f"{ip}:{port}"
+        run([self.adb, "connect", addr], 10)
+        return addr if addr in self._devices() else None
 
-    def connect(self):
-        t = config.load()["tablet"]
-        port = int(t.get("port") or 5555)
-        if self.serial and self.serial in self._devices():
-            return self.serial
-        # USB-attached tablet (option C)
-        usb = [d for d in self._devices() if ":" not in d]
-        if usb:
-            self.serial = usb[0]
-            return self.serial
-        ips = [t["ip"]] if t.get("ip") else []
-        last = self._last_ip()
-        if last and last not in ips:
-            ips.append(last)
-        ips += [ip for ip in lease_ips() if ip not in ips]
-        for ip in ips:
-            s = self._try(ip, port)
-            if s:
-                return self._ok(s)
-        if not t.get("scan", True) or time.time() - self._last_scan < 60:
-            self.serial = None
-            return None
-        self._last_scan = time.time()
-        # Android wireless debugging advertises itself on mDNS (random port)
-        for ip, p in mdns_adb():
-            s = self._try(ip, p)
-            if s:
-                return self._ok(self._pin(s, ip, port))
-        # mode HOTSPOT: Pi + tablet are clients of the phone -> sweep the /24 for :5555
-        if not ips:
-            ips = sweep_subnet(port)
-            for ip in ips:
-                s = self._try(ip, port)
-                if s:
-                    return self._ok(s)
-        for ip in ips:
-            for p in scan_ports(ip):
-                s = self._try(ip, p)
-                if s:
-                    return self._ok(self._pin(s, ip, port))
-        self.serial = None
-        return None
+    def _prop(self, addr, key):
+        rc, out = run([self.adb, "-s", addr, "shell", "getprop", key], 10)
+        return out.strip().splitlines()[-1].strip() if rc == 0 and out.strip() else ""
 
-    def _pin(self, serial, ip, port):
+    def serial_of(self, addr):
+        if addr not in self._sn:
+            sn = self._prop(addr, "ro.serialno") or addr
+            self._sn[addr] = sn
+        return self._sn[addr]
+
+    def _pin(self, addr, ip, port):
         """Move wireless debugging from its random port to a fixed one (5555)."""
-        run([self.adb, "-s", serial, "tcpip", str(port)], 15)
+        run([self.adb, "-s", addr, "tcpip", str(port)], 15)
         time.sleep(2)
-        return self._try(ip, port) or serial
+        return self._try(ip, port) or addr
 
-    def _ok(self, serial):
-        self.serial = serial
+    # ------------------------------------------------------------ known tablets
+    @staticmethod
+    def known():
         try:
-            (config.STATE / "tablet_last_ip").write_text(serial.split(":")[0])
+            return json.loads((config.STATE / "tablets.json").read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _remember(self, addr):
+        sn = self.serial_of(addr)
+        k = self.known()
+        prev = k.get(sn, {})
+        k[sn] = {"addr": addr, "ip": addr.split(":")[0] if ":" in addr else "",
+                 "model": prev.get("model") or self._prop(addr, "ro.product.model") or "Android",
+                 "seen": int(time.time())}
+        try:
+            config.STATE.mkdir(parents=True, exist_ok=True)
+            (config.STATE / "tablets.json").write_text(json.dumps(k, indent=1))
+            if ":" in addr:
+                (config.STATE / "tablet_last_ip").write_text(addr.split(":")[0])
         except OSError:
             pass
-        return serial
+        return sn
 
     @staticmethod
     def _last_ip():
@@ -220,27 +210,79 @@ class TabletSender:
         except OSError:
             return None
 
+    # ------------------------------------------------------------------ discovery
+    def discover(self, deep=True):
+        """Connect every paired tablet we can find. Returns {serial: info}."""
+        t = config.load()["tablet"]
+        port = int(t.get("port") or 5555)
+        ips = [t["ip"]] if t.get("ip") else []
+        for info in self.known().values():
+            if info.get("ip") and info["ip"] not in ips:
+                ips.append(info["ip"])
+        last = self._last_ip()
+        if last and last not in ips:
+            ips.append(last)
+        ips += [ip for ip in lease_ips() if ip not in ips]
+        for ip in ips:
+            self._try(ip, port)
+        if deep and t.get("scan", True):
+            self._last_scan = time.time()
+            for ip, p in mdns_adb():                          # wireless debugging adverts
+                addr = self._try(ip, p)
+                if addr:
+                    self._pin(addr, ip, port)
+            if config.get_mode() == "hotspot":                # Pi + tablets on phone hotspot
+                for ip in sweep_subnet(port):
+                    self._try(ip, port)
+        found = {}
+        for addr in self._devices():
+            sn = self._remember(addr)
+            found[sn] = dict(self.known().get(sn, {}), serial=sn, online=True)
+        return found
+
+    def connect(self, serial=None):
+        """adb address for `serial` (or the first paired tablet when serial is None)."""
+        devs = self._devices()
+        for addr in devs:
+            if serial is None or self.serial_of(addr) == serial:
+                return addr
+        if serial and serial in self.known():
+            info = self.known()[serial]
+            if info.get("ip"):
+                addr = self._try(info["ip"], int(config.load()["tablet"].get("port") or 5555))
+                if addr and self.serial_of(addr) == serial:
+                    return addr
+        deep = time.time() - self._last_scan > 60
+        found = self.discover(deep=deep)
+        if serial is None:
+            return next((v["addr"] for v in found.values()), None)
+        return found.get(serial, {}).get("addr")
+
     def ready(self):
-        s = self.connect()
-        if s:
-            return True, s
+        targets = config.load()["tablet"].get("targets") or []
+        if targets:
+            online = [s for s in targets if self.connect(s)]
+            return (len(online) == len(targets),
+                    f"{len(online)}/{len(targets)} tablet online")
+        addr = self.connect()
+        if addr:
+            return True, addr
         net = "hotspot sama dengan Pi" if config.get_mode() == "hotspot" else "WiFi JSTETHER"
         return False, f"tablet tak dijumpai (join {net} + Wireless debugging ON)"
 
-    def send(self, row):
-        s = self.connect()
-        if not s:
-            return False, "tablet tak disambung"
+    def send(self, row, serial=None):
+        addr = self.connect(serial)
+        if not addr:
+            return False, f"tablet {serial or ''} tak disambung".replace("  ", " ")
         t = config.load()["tablet"]
         src = file_for(row, t)
         folder = f"{t['folder'].rstrip('/')}/{row['day']}"
-        run([self.adb, "-s", s, "shell", "mkdir", "-p", folder], 20)
+        run([self.adb, "-s", addr, "shell", "mkdir", "-p", folder], 20)
         remote = f"{folder}/{src.name}"
-        rc, out = run([self.adb, "-s", s, "push", str(src), remote], 300)
+        rc, out = run([self.adb, "-s", addr, "push", str(src), remote], 300)
         if rc != 0 or "error" in out.lower():
-            self.serial = None
             return False, out[-300:]
-        self.media_scan(s, remote)
+        self.media_scan(addr, remote)
         return True, out[-120:]
 
     def media_scan(self, serial, remote):
@@ -437,18 +479,24 @@ SENDERS = {"server": ServerSender, "tablet": TabletSender, "mac": MacSender,
 
 
 class SenderLoop:
+    """One loop per mode. Destinations: 'server' | 'mac' | 'tablet' | 'hotspot', or one
+    'tablet#<serial>' per ticked tablet. A destination that fails is paused (backoff)
+    without holding up the others."""
+
     def __init__(self, store, state, wake, mode):
         self.store, self.state, self.wake, self.mode = store, state, wake, mode
         self.sender = SENDERS[mode](state)
+        self.pause = {}                      # dest -> (until, backoff)
 
     def run(self):
-        backoff = 1
         last_ready = 0
         while not self.state.stopping:
             if hasattr(self.sender, "heartbeat"):
                 self.sender.heartbeat()
             self._counts()
-            row = self.store.next_pending(self.mode)
+            now = time.time()
+            skip = [d for d, (until, _) in self.pause.items() if until > now]
+            row = self.store.next_pending(self.mode, exclude=skip)
             if not row:
                 self.wake.wait(1.0)
                 self.wake.clear()
@@ -457,18 +505,21 @@ class SenderLoop:
                     ok, info = self.sender.ready()
                     self.state.set(dest_ok=ok, dest_info=info)
                 continue
-            ok, info = self.sender.send(row)
-            self.store.mark(row["id"], self.mode, ok, None if ok else info)
+            dest = row["dest"]
+            serial = dest.split("#", 1)[1] if "#" in dest else None
+            ok, info = self.sender.send(row, serial) if serial else self.sender.send(row)
+            self.store.mark(row["id"], dest, ok, None if ok else info)
             if ok:
-                backoff = 1
+                self.pause.pop(dest, None)
                 self.state.bump("sent")
                 self.state.set(dest_ok=True, last_sent=row["name"], error=None)
-                log.info("sent %s -> %s", row["name"], self.mode)
+                log.info("sent %s -> %s", row["name"], dest)
             else:
+                _, back = self.pause.get(dest, (0, 0.5))
+                back = min(back * 2, 30)
+                self.pause[dest] = (time.time() + back, back)
                 self.state.set(dest_ok=False, dest_info=info)
-                log.warning("send %s failed: %s", row["name"], info)
-                time.sleep(backoff)
-                backoff = min(backoff * 2, 30)
+                log.warning("send %s -> %s failed: %s", row["name"], dest, info)
 
     def _counts(self):
         c = self.store.counts(self.mode)
