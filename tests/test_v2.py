@@ -524,7 +524,8 @@ def test_delete_photos_from_dashboard(env):
 def test_dns_names_in_ap_modes(env):
     e, tmp = env
     from importlib import reload
-    os.environ.update(JST_DATA=e["JST_DATA"], JST_STATE=e["JST_STATE"], JST_BOOT=e["JST_BOOT"], JST_DRYRUN="1")
+    os.environ.update(JST_DATA=e["JST_DATA"], JST_STATE=e["JST_STATE"], JST_BOOT=e["JST_BOOT"], JST_DRYRUN="1",
+                      JST_DNSMASQ_DIR=str(tmp / "dnsmasq"))
     sys.path.insert(0, str(PI))
     from jstether import config, net
     reload(config); reload(net)
