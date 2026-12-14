@@ -99,7 +99,7 @@ def ensure_psu_5a():
     rc = subprocess.call([cmd, "--apply", str(tmp)])
     if rc == 0:
         marker.write_text("applied\n")
-        log.info("EEPROM PSU_MAX_CURRENT=5000 staged (active after next reboot)")
+        log.info("EEPROM PSU_MAX_CURRENT=5000 staged -> reboot now to apply")
         return "applied"
     log.error("rpi-eeprom-config --apply failed rc=%s", rc)
     return "fail"
@@ -109,7 +109,10 @@ def main():
     logging.basicConfig(level="INFO", format="jstether-early: %(message)s")
     ensure_key()
     try:
-        ensure_psu_5a()
+        if ensure_psu_5a() == "applied":
+            clear_bootcount()           # this reboot must not count toward the 3x SETUP escape
+            modectl._sh("systemctl", "--no-block", "reboot")
+            return 0
     except Exception as e:          # never block boot on this
         log.error("psu 5A: %s", e)
     n = bump_bootcount()

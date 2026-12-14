@@ -76,11 +76,16 @@ if [ -f "$CMDLINE" ]; then
     line=$(head -1 "$CMDLINE" | sed -E 's/ ?cfg80211\.ieee80211_regdom=[^ ]*//g')
     echo "$line cfg80211.ieee80211_regdom=$COUNTRY" > "$CMDLINE"
 fi
-# Pi OS keeps WiFi soft-blocked until a country is set
+# Pi OS keeps WiFi soft-blocked until a country is set (rafi Pi 5, 2026-12-14:
+# rfkill Soft blocked: yes -> wlan0 unavailable -> JSTETHER-SETUP never appeared)
 for f in "$ROOT"/var/lib/systemd/rfkill/*wlan; do
     [ -f "$f" ] && echo 0 > "$f"
 done
-[ -z "$ROOT" ] && rfkill unblock wifi 2>/dev/null || true
+if [ -z "$ROOT" ]; then
+    raspi-config nonint do_wifi_country "$COUNTRY" 2>/dev/null || true
+    rfkill unblock wifi 2>/dev/null || true
+    nmcli radio wifi on 2>/dev/null || true      # NM may not be up yet; jstether-net repeats it
+fi
 
 # --- hostname ----------------------------------------------------------------
 HOST=$(get HOSTNAME | tr -cd 'A-Za-z0-9-')

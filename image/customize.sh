@@ -57,7 +57,9 @@ systemctl enable jstether-config.service
 [ -f "$BOOT/jstether.txt" ] || install -m 644 "$SRC/image/jstether.txt" "$BOOT/jstether.txt"
 
 # --- I2C for the OLED -----------------------------------------------------------
-grep -q '^dtparam=i2c_arm=on' "$BOOT/config.txt" || echo 'dtparam=i2c_arm=on' >> "$BOOT/config.txt"
+# append under an explicit [all] (config.txt may end inside a [cm4]/[cm5] section)
+add_all() { grep -q "^$1\$" "$BOOT/config.txt" || printf '\n[all]\n%s\n' "$1" >> "$BOOT/config.txt"; }
+add_all 'dtparam=i2c_arm=on'
 grep -q '^i2c-dev' /etc/modules || echo 'i2c-dev' >> /etc/modules
 
 # --- SSH on, no first-boot wizard (jstether-config creates the user) ------------
@@ -77,11 +79,17 @@ for f in /var/lib/systemd/rfkill/*wlan; do [ -f "$f" ] && echo 0 > "$f"; done
 raspi-config nonint do_wifi_country MY 2>/dev/null || true      # best effort in chroot; repeated at runtime
 
 # --- keyboard US (UK default types ~ for |) ------------------------------------------
-sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="us"/' /etc/default/keyboard 2>/dev/null || \
+raspi-config nonint do_configure_keyboard us 2>/dev/null || true
+# raspi-config may need a running console; make sure the file says us either way
+if [ -f /etc/default/keyboard ]; then
+    sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="us"/' /etc/default/keyboard
+else
     printf 'XKBMODEL="pc105"\nXKBLAYOUT="us"\nXKBVARIANT=""\nXKBOPTIONS=""\n' > /etc/default/keyboard
+fi
+grep -q '^XKBLAYOUT="us"' /etc/default/keyboard
 
 # --- power: rafi uses a normal PD charger, wants full USB current (risk: undervoltage) ---
-grep -q '^usb_max_current_enable=1' "$BOOT/config.txt" || echo 'usb_max_current_enable=1' >> "$BOOT/config.txt"
+add_all 'usb_max_current_enable=1'
 
 # --- defaults ---------------------------------------------------------------------
 echo tether > /etc/hostname
