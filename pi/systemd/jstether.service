@@ -1,0 +1,19 @@
+[Unit]
+Description=JohorStudio Tether v2 daemon (camera -> WebP -> server/tablet/mac, web UI :80)
+After=jstether-net.service jstether-early.service
+Wants=jstether-net.service
+
+[Service]
+Type=simple
+Environment=PYTHONPATH=/opt/jstether
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m jstether.main
+StateDirectory=jstether
+WorkingDirectory=/var/lib/jstether
+Restart=always
+RestartSec=3
+# never SIGKILL mid-transfer if avoidable (A7R III may need a power-cycle)
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

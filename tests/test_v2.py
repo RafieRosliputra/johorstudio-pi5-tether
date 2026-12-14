@@ -1,0 +1,334 @@
+"""End-to-end tests for pi-tether v2 without a Pi, camera, tablet or Mac.
+
+Fakes: camera = watch folder, adb = shell script, Mac = tiny HTTP receiver,
+server = rclone 'local' backend. Run:  python3 -m pytest -q tests/
+"""
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PI = ROOT / "pi"
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def make_jpeg(path, w=1200, h=800, orientation=None):
+    import pyvips
+    img = pyvips.Image.xyz(w, h).extract_band(0).cast("uchar")
+    img = img.bandjoin([img, img])
+    if orientation:
+        img = img.copy()
+        img.set_type(pyvips.GValue.gint_type, "orientation", orientation)
+    img.jpegsave(str(path), Q=90)
+
+
+@pytest.fixture
+def env(tmp_path):
+    e = dict(os.environ)
+    e.update(JST_DATA=str(tmp_path / "data"), JST_STATE=str(tmp_path / "state"),
+             JST_BOOT=str(tmp_path / "boot"), JST_DRYRUN="1",
+             JST_FAKE_CAMERA_DIR=str(tmp_path / "cam"), JST_PORT=str(free_port()),
+             PYTHONPATH=str(PI), JST_LOG="INFO")
+    (tmp_path / "boot" / "jstether").mkdir(parents=True)
+    (tmp_path / "cam").mkdir()
+    return e, tmp_path
+
+
+def write_cfg(tmp, cfg):
+    (tmp / "state").mkdir(exist_ok=True)
+    (tmp / "state" / "config.json").write_text(json.dumps(cfg))
+
+
+def set_mode(tmp, mode):
+    (tmp / "boot" / "jstether" / "mode").write_text(mode + "\n")
+
+
+def start_daemon(e, tmp):
+    log = open(tmp / "daemon.log", "w")
+    p = subprocess.Popen([sys.executable, "-m", "jstether.main"], env=e, cwd=tmp,
+                         stdout=log, stderr=subprocess.STDOUT)
+    url = f"http://127.0.0.1:{e['JST_PORT']}"
+    for _ in range(50):
+        try:
+            urllib.request.urlopen(url + "/api/status", timeout=1)
+            return p, url
+        except Exception:
+            time.sleep(0.2)
+    p.kill()
+    raise RuntimeError((tmp / "daemon.log").read_text())
+
+
+def api(url, path, body=None, host=None):
+    req = urllib.request.Request(url + path, data=None if body is None else json.dumps(body).encode(),
+                                 method="GET" if body is None else "POST")
+    if host:
+        req.add_header("Host", host)
+    with urllib.request.urlopen(req, timeout=10) as r:
+        raw = r.read()
+        return json.loads(raw) if r.headers.get("Content-Type", "").startswith("application/json") else raw
+
+
+def wait(cond, timeout=30, every=0.3):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        v = cond()
+        if v:
+            return v
+        time.sleep(every)
+    return None
+
+
+def shoot(tmp, name="capt0000.jpg", **kw):
+    p = tmp / f".shot{time.time_ns()}"
+    make_jpeg(p, **kw)
+    os.replace(p, tmp / "cam" / name)
+
+
+# ------------------------------------------------------------------ unit
+def test_config_masking_and_hotspot_merge(env, monkeypatch):
+    e, tmp = env
+    for k in ("JST_DATA", "JST_STATE", "JST_BOOT", "JST_DRYRUN"):
+        monkeypatch.setenv(k, e[k])
+    sys.path.insert(0, str(PI))
+    import importlib
+    import jstether.config as config
+    importlib.reload(config)
+    config.update({"hotspot": [{"ssid": "Rafi", "psk": "secret123"}, {}]})
+    pub = config.public(config.load())
+    assert pub["hotspot"][0] == {"ssid": "Rafi", "psk": "<set>"}
+    # UI sends masked value back + renames SSID: psk must survive
+    config.update(config.strip_masked({"hotspot": [{"ssid": "Rafi2", "psk": "<set>"}]}))
+    c = config.load()
+    assert c["hotspot"][0] == {"ssid": "Rafi2", "psk": "secret123"}
+    assert config.get_mode() == "setup"          # no mode file -> setup
+
+
+def test_early_three_power_cycles_goes_setup(env):
+    e, tmp = env
+    set_mode(tmp, "tablet")
+    for i in range(2):
+        subprocess.run([sys.executable, "-m", "jstether.early"], env=e, check=True, capture_output=True)
+    assert (tmp / "boot/jstether/mode").read_text().strip() == "tablet"
+    out = subprocess.run([sys.executable, "-m", "jstether.early"], env=e, check=True,
+                         capture_output=True, text=True)
+    assert "SETUP" in out.stderr + out.stdout
+    assert (tmp / "boot/jstether/mode").read_text().strip() == "setup"
+    assert (tmp / "boot/jstether/bootcount").read_text().strip() == "0"
+
+
+def test_modectl_and_net_dryrun(env):
+    e, tmp = env
+    out = subprocess.run([sys.executable, "-m", "jstether.modectl", "set", "mac"], env=e,
+                         capture_output=True, text=True, check=True).stdout
+    assert "set-default jstether-mac.target" in out and "reboot" in out
+    assert (tmp / "boot/jstether/mode").read_text().strip() == "mac"
+    e2 = dict(e, JST_DNSMASQ_DIR=str(tmp / "dnsmasq"))
+    for mode, needle in (("setup", "JSTETHER-SETUP"), ("tablet", "802-11-wireless.mode ap"),
+                         ("server", "con down jst-ap")):
+        write_cfg(tmp, {"hotspot": [{"ssid": "RafiPhone", "psk": "abcdefgh"}]})
+        out = subprocess.run([sys.executable, "-m", "jstether.net", "apply", mode], env=e2,
+                             capture_output=True, text=True, check=True).stdout
+        assert needle in out, out
+        assert "abcdefgh" not in out and "johorstudio" not in out     # psk masked in logs
+    dns = (tmp / "dnsmasq/jstether.conf").read_text()
+    assert "tether.local" in dns
+
+
+def test_webp_orientation_and_size(tmp_path):
+    sys.path.insert(0, str(PI))
+    from jstether.encoder import encode
+    src = tmp_path / "o.jpg"
+    make_jpeg(src, 1200, 800, orientation=6)          # camera held portrait
+    encode(src, tmp_path / "o.webp", 50, 0, 2)
+    import pyvips
+    im = pyvips.Image.new_from_file(str(tmp_path / "o.webp"))
+    assert (im.width, im.height) == (800, 1200)
+    assert not im.get_typeof("orientation") or im.get("orientation") == 1
+    encode(src, tmp_path / "s.webp", 50, 400, 2)
+    im = pyvips.Image.new_from_file(str(tmp_path / "s.webp"))
+    assert max(im.width, im.height) == 400
+
+
+# ------------------------------------------------------------------ e2e
+def test_setup_mode_captive(env):
+    e, tmp = env
+    set_mode(tmp, "setup")
+    p, url = start_daemon(e, tmp)
+    try:
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        op = urllib.request.build_opener(NoRedirect)
+        for path, host in (("/generate_204", "connectivitycheck.gstatic.com"), ("/", "10.42.0.1"), ("/x", "example.com"),
+                           ("/hotspot-detect.html", "captive.apple.com")):
+            req = urllib.request.Request(url + path, headers={"Host": host})
+            with pytest.raises(urllib.error.HTTPError) as ei:
+                op.open(req)
+            assert ei.value.code == 302
+            assert "/setup" in ei.value.headers["Location"]
+        html = api(url, "/setup", host="10.42.0.1")
+        assert b"Pilih mode" in html
+        s = api(url, "/api/status", host="10.42.0.1")
+        assert s["mode"] == "setup" and "camera" not in s       # light: camera not loaded
+        r = api(url, "/api/mode", {"mode": "server", "config": {"hotspot": [{"ssid": "Rafi", "psk": "12345678"}]}},
+                host="10.42.0.1")
+        assert r["ok"]
+        assert wait(lambda: (tmp / "boot/jstether/mode").read_text().strip() == "server", 5)
+        cfg = json.loads((tmp / "state/config.json").read_text())
+        assert cfg["hotspot"][0]["ssid"] == "Rafi"
+        bad = urllib.request.Request(url + "/api/config", data=json.dumps({"config": {"ap": {"psk": "123"}}}).encode(),
+                                     method="POST", headers={"Host": "10.42.0.1"})
+        with pytest.raises(urllib.error.HTTPError) as ei:
+            urllib.request.urlopen(bad)
+        assert ei.value.code == 400
+    finally:
+        p.terminate()
+
+
+def test_server_mode_rclone_local(env):
+    e, tmp = env
+    dest = tmp / "nas"
+    write_cfg(tmp, {"server": {"type": "local", "folder": str(dest).lstrip("/")}})
+    set_mode(tmp, "server")
+    e = dict(e)
+    # rclone local paths are relative to cwd: run daemon from "/" so folder resolves absolute
+    log = open(tmp / "daemon.log", "w")
+    proc = subprocess.Popen([sys.executable, "-m", "jstether.main"], env=e, cwd="/", stdout=log,
+                            stderr=subprocess.STDOUT)
+    url = f"http://127.0.0.1:{e['JST_PORT']}"
+    try:
+        assert wait(lambda: _ok(url), 10)
+        shoot(tmp, "capt0000.jpg")
+        files = wait(lambda: list(dest.rglob("*.webp")), 30)
+        assert files, (tmp / "daemon.log").read_text()
+        assert files[0].name.startswith("JST_") and files[0].stat().st_size > 0
+        origs = list((tmp / "data").rglob("orig/*.JPG"))
+        assert len(origs) == 1
+        s = api(url, "/api/status")
+        assert wait(lambda: api(url, "/api/status").get("done") == 1, 10)
+        rec = api(url, "/api/recent")
+        assert rec and urllib.request.urlopen(url + rec[0]["url"]).read()[:4] == b"RIFF"
+        # path traversal blocked
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(url + "/files/../state/config.json")
+        # backlog: nothing new to queue
+        assert api(url, "/api/backlog", {})["queued"] == 0
+    finally:
+        proc.terminate()
+
+
+def _ok(url):
+    try:
+        urllib.request.urlopen(url + "/api/status", timeout=1)
+        return True
+    except Exception:
+        return False
+
+
+FAKE_ADB = r"""#!/bin/sh
+# fake adb: records calls, 'push' copies into $FAKE_TABLET
+echo "$@" >> "$FAKE_TABLET/../adb.calls"
+case "$1" in
+  devices) echo "List of devices attached"; [ -f "$FAKE_TABLET/../connected" ] && printf '10.42.0.23:5555\tdevice\n'; exit 0;;
+  connect) [ "$2" = "10.42.0.23:5555" ] && touch "$FAKE_TABLET/../connected" && echo "connected to $2"; exit 0;;
+  -s) shift 2
+      case "$1" in
+        push) mkdir -p "$FAKE_TABLET$(dirname "$3")"; cp "$2" "$FAKE_TABLET$3" && echo "1 file pushed"; exit $?;;
+        shell) exit 0;;
+        tcpip) exit 0;;
+      esac;;
+  pair) echo "Successfully paired to $2"; exit 0;;
+esac
+exit 0
+"""
+
+
+def test_tablet_mode_adb(env):
+    e, tmp = env
+    tab = tmp / "tablet"
+    tab.mkdir()
+    adb = tmp / "adb"
+    adb.write_text(FAKE_ADB)
+    adb.chmod(0o755)
+    leases = tmp / "leases"
+    leases.write_text("1765700000 aa:bb:cc:dd:ee:ff 10.42.0.23 tab *\n")
+    write_cfg(tmp, {"tablet": {"scan": False}})
+    set_mode(tmp, "tablet")
+    e = dict(e, JST_ADB=str(adb), JST_LEASES=str(leases), FAKE_TABLET=str(tab))
+    p, url = start_daemon(e, tmp)
+    try:
+        shoot(tmp, "capt0000.jpg")
+        got = wait(lambda: list(tab.rglob("*.webp")), 30)
+        assert got, (tmp / "daemon.log").read_text()
+        assert "/sdcard/DCIM/JSTether/" in str(got[0])
+        calls = (tmp / "adb.calls").read_text()
+        assert "MEDIA_SCANNER_SCAN_FILE" in calls
+        r = api(url, "/api/tablet/pair", {"ip": "10.42.0.23", "port": "41234", "code": "123456"})
+        assert r["ok"]
+    finally:
+        p.terminate()
+
+
+def test_mac_mode_http_and_raw_pairing(env):
+    e, tmp = env
+    got = {}
+
+    class Recv(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            n = int(self.headers["Content-Length"])
+            body = self.rfile.read(n)
+            if self.path.startswith("/upload"):
+                name = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)["name"][0]
+                assert hashlib.sha256(body).hexdigest() == self.headers["X-SHA256"]
+                got[name] = (body, self.headers["Content-Type"])
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    import urllib.parse
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Recv)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    write_cfg(tmp, {"mac": {"manual": f"127.0.0.1:{srv.server_address[1]}"}})
+    set_mode(tmp, "mac")
+    p, url = start_daemon(e, tmp)
+    try:
+        # RAW+JPEG pair: same sequence number, only JPEG (as WebP) is sent
+        raw = tmp / ".raw"
+        raw.write_bytes(os.urandom(200_000))
+        os.replace(raw, tmp / "cam" / "capt0000.arw")
+        time.sleep(1.0)
+        shoot(tmp, "capt0000.jpg")
+        assert wait(lambda: got, 30), (tmp / "daemon.log").read_text()
+        name, (body, ctype) = next(iter(got.items()))
+        assert name.endswith(".webp") and ctype == "image/webp" and body[:4] == b"RIFF"
+        origs = sorted(x.name for x in (tmp / "data").rglob("orig/*"))
+        assert len(origs) == 2 and origs[0][:-4] == origs[1][:-4], origs   # same JST_<day>_0001
+        shoot(tmp, "capt0000.jpg")
+        assert wait(lambda: len(got) == 2, 30)
+        assert len({n for n in got}) == 2                                    # unique names
+    finally:
+        p.terminate()
+        srv.shutdown()

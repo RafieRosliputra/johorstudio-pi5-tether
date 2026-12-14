@@ -4,7 +4,7 @@ import Network
 
 /// Listens on the LAN, advertises itself with Bonjour (_jstether._tcp) so the
 /// Pi finds this Mac automatically, and accepts:
-///   POST /upload?name=DSC01234.JPG   (body = JPEG, header X-SHA256)
+///   POST /upload?name=JST_20261214_0001.webp   (body = WebP/JPEG/RAW, header X-SHA256)
 ///   POST /status                     (body = JSON heartbeat from the Pi)
 final class Receiver {
     static let preferredPort: UInt16 = 47800
@@ -271,7 +271,9 @@ final class HTTPConnection {
         while name.hasPrefix(".") { name.removeFirst() }
         if name.isEmpty { name = "photo.jpg" }
         let ext = (name as NSString).pathExtension.lowercased()
-        if ext != "jpg" && ext != "jpeg" { name += ".jpg" }
+        // v2: the Pi sends WebP (and RAW when "Hantar RAW" is on)
+        let allowed: Set<String> = ["jpg", "jpeg", "webp", "arw", "dng"]
+        if !allowed.contains(ext) { name += ".jpg" }
         return name
     }
 

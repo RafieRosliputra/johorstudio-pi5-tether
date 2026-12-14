@@ -15,6 +15,12 @@ cp "$BIN" "build/$APP/Contents/MacOS/JSTether"
 cp Info.plist "build/$APP/Contents/Info.plist"
 codesign --force --deep --sign - "build/$APP"
 
+if [ "${1:-}" = "--package" ]; then          # CI: zip only, no install
+    (cd build && ditto -c -k --keepParent "$APP" "JohorStudio-Tether-mac.zip")
+    echo "==> build/JohorStudio-Tether-mac.zip"
+    exit 0
+fi
+
 echo "==> Installing to /Applications"
 pkill -x JSTether 2>/dev/null || true
 rm -rf "/Applications/$APP"

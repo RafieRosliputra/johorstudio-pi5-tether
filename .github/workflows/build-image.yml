@@ -1,62 +1,98 @@
-name: Build Pi 5 image
+name: Build v2 (Pi 5 image + Mac app)
 
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
-    branches: [main]
+    branches: [main, v2-3mode]
     paths:
       - "pi/**"
       - "image/**"
+      - "mac/**"
+      - "tests/**"
       - ".github/workflows/build-image.yml"
 
 permissions:
   contents: write
 
 jobs:
-  image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
+  test:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvips42t64 rclone webp || \
+          sudo apt-get install -y --no-install-recommends libvips42 rclone webp
+          pip install pytest pyvips zeroconf
+      - name: tests (fake camera / adb / Mac / server)
+        run: python3 -m pytest -q tests/
 
-      - name: Build image (Raspberry Pi OS Lite 64-bit + JohorStudio Tether)
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build app
+        run: bash mac/build-app.sh --package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-app
+          path: mac/build/JohorStudio-Tether-mac.zip
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image (Raspberry Pi OS Lite 64-bit + JohorStudio Tether v2)
         id: build
         uses: pguyot/arm-runner-action@v2
         with:
           base_image: raspios_lite_arm64:latest
-          image_additional_mb: 1536
+          image_additional_mb: 2048
           cpu: cortex-a53
           copy_repository_path: /opt/jstether-src
           commands: bash /opt/jstether-src/image/customize.sh
-
       - name: Compress
         run: |
-          NAME=johorstudio-tether-pi5-$(date -u +%Y%m%d)
+          NAME=johorstudio-tether-v2-pi5-$(date -u +%Y%m%d)
           sudo mv "${{ steps.build.outputs.image }}" "$NAME.img"
           sudo xz -T0 -6 -v "$NAME.img"
           sudo chown "$USER" "$NAME.img.xz"
           sha256sum "$NAME.img.xz" > "$NAME.img.xz.sha256"
           echo "NAME=$NAME" >> "$GITHUB_ENV"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.NAME }}
+          name: pi-image
           path: |
             ${{ env.NAME }}.img.xz
             ${{ env.NAME }}.img.xz.sha256
           compression-level: 0
 
+  release:
+    needs: [image, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: ls -la out
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('image-{0}', github.run_number) }}
-          name: Pi 5 image ${{ env.NAME }}
-          files: |
-            ${{ env.NAME }}.img.xz
-            ${{ env.NAME }}.img.xz.sha256
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v2-build-{0}', github.run_number) }}
+          name: JohorStudio Tether v2 · build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          files: out/*
           body: |
-            Flash `${{ env.NAME }}.img.xz` with Raspberry Pi Imager → "Use custom".
-            Choose **NO** when Imager asks to apply OS customisation.
-            Then edit `jstether.txt` on the `bootfs` drive (WiFi, password).
+            **Pi 5 image** — flash `johorstudio-tether-v2-pi5-*.img.xz` with Raspberry Pi Imager → "Use custom" → choose **NO** to OS customisation.
+            First boot = mode SETUP: join WiFi `JSTETHER-SETUP` (password `johorstudio`) → page opens → pick SERVER / TABLET / MAC.
+
+            **Mac app** — `JohorStudio-Tether-mac.zip` (mode MAC). Unzip → move to Applications → first open: right-click → Open
+            (or `xattr -dr com.apple.quarantine "/Applications/JohorStudio Tether.app"`).
+
+            Android: no app needed (ADB push from the Pi). Guide: README.md in the branch.

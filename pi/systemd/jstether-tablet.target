@@ -1,0 +1,6 @@
+[Unit]
+Description=JohorStudio Tether mode: tablet
+Requires=multi-user.target
+After=multi-user.target
+Wants=jstether-early.service jstether-net.service jstether.service
+AllowIsolate=yes

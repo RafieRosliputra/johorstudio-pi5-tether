@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="mobile-web-app-capable" content="yes">
+<title>JohorStudio Tether</title>
+<style>
+  :root{--g:#3c9a6a;--ink:#1f2430;--sub:#5b6170;--line:#e6e8ee}
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.4 -apple-system,system-ui,sans-serif;color:var(--ink);background:#f4f5f8}
+  header{background:var(--g);color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center}
+  header b{font-size:17px}
+  #pill{background:#fff;color:var(--g);border-radius:20px;padding:3px 12px;font-weight:700;font-size:13px}
+  nav{display:flex;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line)}
+  nav button{border:0;background:none;padding:12px 14px;font:600 14px system-ui;color:var(--sub);white-space:nowrap;cursor:pointer}
+  nav button.on{color:var(--g);box-shadow:inset 0 -3px var(--g)}
+  main{max-width:760px;margin:0 auto;padding:14px}
+  section{display:none}section.on{display:block}
+  .card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;border:1px solid var(--line)}
+  .row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)}
+  .row:last-child{border:0}.row span{color:var(--sub)}.row b{text-align:right}
+  label{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px;font-weight:600}
+  input,select{width:100%;padding:10px;border:1px solid #c8ccd6;border-radius:8px;font:inherit;background:#fff}
+  .btn{display:inline-block;padding:11px 16px;border:0;border-radius:9px;background:var(--g);color:#fff;font:700 14px system-ui;cursor:pointer;margin:10px 6px 0 0}
+  .btn.red{background:#cf4b4b}.btn.gray{background:#8a90a0}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px}
+  .grid a{display:block}
+  .grid a img{width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:6px;background:#ddd}
+  .ok{color:var(--g)}.bad{color:#cf4b4b}
+  .note{font-size:13px;color:var(--sub)}
+  pre{white-space:pre-wrap;font-size:11px;max-height:60vh;overflow:auto;background:#1f2430;color:#cfe;padding:10px;border-radius:8px}
+  #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1f2430;color:#fff;padding:10px 16px;border-radius:8px;display:none}
+</style>
+</head>
+<body>
+<header><b>JohorStudio Tether</b><span id="pill">…</span></header>
+<nav id="nav"></nav>
+<main>
+<section id="t-status">
+  <div class="card" id="statusRows"></div>
+  <div class="card"><b>Gambar terakhir</b><div class="grid" id="mini" style="margin-top:8px"></div></div>
+  <button class="btn" onclick="backlog()">Hantar baki</button>
+</section>
+
+<section id="t-galeri"><div class="card"><div class="grid" id="gallery"></div></div></section>
+
+<section id="t-mode">
+  <div class="card">
+    <div class="row"><span>Mode semasa</span><b id="curMode">-</b></div>
+    <p class="note">Tekan butang ni untuk masuk SETUP (bootloader) dan pilih mode lain. Pi akan reboot.</p>
+    <button class="btn red" onclick="toSetup()">Tukar mode (bootloader)</button>
+  </div>
+  <div class="card note">Kecemasan tanpa UI: tekan butang GPIO17 ≥3 s masa hidupkan Pi, atau cabut-pasang kuasa 3× (setiap kali &lt;15 s), atau edit fail <code>jstether/mode</code> dalam SD (bootfs) di Mac.</div>
+</section>
+
+<section id="t-network">
+  <div class="card"><b>WiFi Pi (mode TABLET / MAC)</b>
+    <label>SSID</label><input data-k="ap.ssid">
+    <label>Password (min 8)</label><input data-k="ap.psk" type="password">
+    <label>Band</label><select data-k="ap.band"><option value="a">5 GHz (laju)</option><option value="bg">2.4 GHz (semua device)</option></select>
+  </div>
+  <div class="card"><b>Hotspot phone (mode SERVER)</b>
+    <label>Hotspot 1 SSID</label><input data-k="hotspot.0.ssid">
+    <label>Hotspot 1 password</label><input data-k="hotspot.0.psk" type="password">
+    <label>Hotspot 2 SSID</label><input data-k="hotspot.1.ssid">
+    <label>Hotspot 2 password</label><input data-k="hotspot.1.psk" type="password">
+    <label>WiFi rescue selepas (saat, 0 = off)</label><input data-k="rescue_ap_after_s" type="number">
+  </div>
+  <div class="card"><b>WiFi SETUP</b>
+    <label>SSID</label><input data-k="setup_ap.ssid">
+    <label>Password (min 8)</label><input data-k="setup_ap.psk" type="password">
+  </div>
+  <button class="btn" onclick="save()">Simpan</button>
+</section>
+
+<section id="t-server">
+  <div class="card">
+    <label>Jenis</label><select data-k="server.type"><option value="webdav">WebDAV (Nextcloud)</option><option value="sftp">SFTP (Tailscale)</option><option value="none">Tiada</option></select>
+    <label>URL WebDAV</label><input data-k="server.url" placeholder="https://cloud.johorstudio.com/remote.php/dav/files/USER">
+    <label>Vendor</label><select data-k="server.vendor"><option>nextcloud</option><option>owncloud</option><option>other</option></select>
+    <label>User</label><input data-k="server.user">
+    <label>Password / app password</label><input data-k="server.password" type="password">
+    <label>Host SFTP</label><input data-k="server.host" placeholder="tnas">
+    <label>Port SFTP</label><input data-k="server.port" type="number">
+    <label>Folder</label><input data-k="server.folder">
+    <label>Beacon URL (pilihan)</label><input data-k="server.beacon_url" placeholder="https://tether.johorstudio.com/beacon">
+    <p class="note">SFTP guna kunci Pi ni. Tambah baris di bawah ke ~/.ssh/authorized_keys user server:</p><pre id="sshpub">-</pre>
+  </div>
+  <button class="btn" onclick="save()">Simpan</button>
+</section>
+
+<section id="t-tablet">
+  <div class="card"><b>Pair tablet (sekali sahaja)</b>
+    <p class="note">Tablet: Settings → Developer options → Wireless debugging → "Pair device with pairing code". Masukkan IP:port + kod di bawah.</p>
+    <label>IP tablet</label><input id="pip" placeholder="10.42.0.x">
+    <label>Port pairing</label><input id="pport" type="number">
+    <label>Kod 6 digit</label><input id="pcode">
+    <button class="btn" onclick="pair()">Pair</button>
+  </div>
+  <div class="card">
+    <label>IP tetap (kosong = auto)</label><input data-k="tablet.ip">
+    <label>Port ADB</label><input data-k="tablet.port" type="number">
+    <label>Folder dalam tablet</label><input data-k="tablet.folder">
+    <label>Scan port wireless debugging</label><select data-k="tablet.scan"><option value="true">Ya</option><option value="false">Tidak</option></select>
+  </div>
+  <button class="btn" onclick="save()">Simpan</button>
+</section>
+
+<section id="t-mac">
+  <div class="card">
+    <p class="note">Buka app "JohorStudio Tether" di Mac. Pi jumpa Mac sendiri (Bonjour). Kalau tak jumpa, isi IP Mac.</p>
+    <label>IP:port Mac (kosong = auto)</label><input data-k="mac.manual" placeholder="10.42.0.12:47800">
+  </div>
+  <button class="btn" onclick="save()">Simpan</button>
+</section>
+
+<section id="t-webp">
+  <div class="card">
+    <label>Kualiti Q (1-100)</label><input data-k="webp.q" type="number">
+    <label>Saiz max px (0 = penuh)</label><input data-k="webp.max_px" type="number">
+    <label>Effort (0 laju … 6 kecil)</label><input data-k="webp.effort" type="number">
+    <label>Hantar RAW juga</label><select data-k="send_raw"><option value="false">Tidak</option><option value="true">Ya</option></select>
+  </div>
+  <button class="btn" onclick="save()">Simpan</button>
+</section>
+
+<section id="t-storage">
+  <div class="card">
+    <label>Nama event (folder: tarikh-event)</label><input data-k="event">
+    <label>Simpan original (hari, 0 = selamanya)</label><input data-k="keep_days" type="number">
+    <label>Berhenti simpan bila ruang &lt; (GB)</label><input data-k="min_free_gb" type="number">
+  </div>
+  <button class="btn" onclick="save()">Simpan</button>
+</section>
+
+<section id="t-system">
+  <div class="card">
+    <label>PIN UI (kosong = tiada)</label><input data-k="ui_pin" type="password">
+    <button class="btn" onclick="save()">Simpan</button>
+    <button class="btn gray" onclick="syncTime()">Sync masa dari phone</button>
+    <button class="btn red" onclick="post('/api/reboot')">Reboot</button>
+    <button class="btn red" onclick="post('/api/shutdown')">Shutdown</button>
+  </div>
+  <div class="card"><button class="btn gray" onclick="loadLog()">Lihat log</button><pre id="log"></pre></div>
+</section>
+</main>
+<div id="toast"></div>
+<script>
+const TABS = ["status","galeri","mode","network","server","tablet","mac","webp","storage","system"];
+const NAMES = {status:"Status",galeri:"Galeri",mode:"Mode",network:"Network",server:"Server",tablet:"Tablet",mac:"Mac",webp:"WebP",storage:"Storage",system:"System"};
+let CFG = {}, PIN = localStorage.getItem('pin') || '';
+TABS.forEach(t => { const b = document.createElement('button'); b.textContent = NAMES[t]; b.onclick = () => tab(t); b.id = 'b-'+t; nav.appendChild(b); });
+function tab(t){ TABS.forEach(x => { document.getElementById('t-'+x).classList.toggle('on', x===t); document.getElementById('b-'+x).classList.toggle('on', x===t); }); if (t==='galeri') loadGallery(); }
+tab(location.pathname === '/gallery' ? 'galeri' : 'status');
+function toast(t){ const e = document.getElementById('toast'); e.textContent = t; e.style.display='block'; setTimeout(()=>e.style.display='none', 3000); }
+async function post(url, body={}){ body.pin = PIN; const r = await fetch(url,{method:'POST',body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:String(e)})); if (r.error==='PIN salah'){ PIN = prompt('PIN UI?')||''; localStorage.setItem('pin',PIN); } toast(r.ok ? 'OK' : ('Gagal: '+(r.error||r.out||'?'))); return r; }
+function get(o, path){ return path.split('.').reduce((a,k)=> a==null?a:a[k], o); }
+function setPath(o, path, v){ const ks = path.split('.'); let d = o; ks.slice(0,-1).forEach((k,i)=>{ const nk = ks[i+1]; if (d[k]==null) d[k] = /^\d+$/.test(nk) ? [] : {}; d = d[k]; }); d[ks[ks.length-1]] = v; }
+async function loadCfg(){ CFG = await fetch('/api/config').then(r=>r.json()); document.querySelectorAll('[data-k]').forEach(e => { const v = get(CFG, e.dataset.k); e.value = (v===undefined||v===null) ? '' : String(v); }); }
+async function save(){
+  const patch = {};
+  document.querySelectorAll('section.on [data-k]').forEach(e => {
+    let v = e.value; const k = e.dataset.k;
+    if (e.type==='number') v = Number(v);
+    if (v==='true') v = true; if (v==='false') v = false;
+    setPath(patch, k, v);
+  });
+  if (patch.hotspot) patch.hotspot = [patch.hotspot[0]||{}, patch.hotspot[1]||{}];
+  const r = await post('/api/config', {config: patch}); if (r.ok) loadCfg();
+}
+function toSetup(){ if (confirm('Masuk SETUP dan reboot?')) post('/api/mode', {mode:'setup'}); }
+function backlog(){ post('/api/backlog').then(r => r.ok && toast('Baki dihantar: '+r.queued)); }
+function pair(){ post('/api/tablet/pair', {ip: pip.value, port: pport.value, code: pcode.value}); }
+function syncTime(){ post('/api/time', {epoch_ms: Date.now()}); }
+async function loadLog(){ log.textContent = await fetch('/api/log').then(r=>r.text()); }
+function rows(s){
+  const dest = s.mode==='setup' ? '-' : `<b class="${s.dest_ok?'ok':'bad'}">${s.dest_ok?'✓':'✗'} ${s.dest_info||''}</b>`;
+  const r = [
+    ['Mode', `<b>${(s.mode||'').toUpperCase()}</b>`],
+    ['Kamera', `<b>${s.camera||'<span class=bad>tiada</span>'}${s.battery?' · '+s.battery:''}</b>`],
+    ['Destinasi', dest],
+    ['Gambar akhir', `<b>${s.last_file||'-'}</b>`],
+    ['Queue', `<b>${s.pending||0} pending · ${s.done||0} siap</b>`],
+    ['Jumlah dalam Pi', `<b>${s.total||0}</b>`],
+    ['WebP akhir', `<b>${s.last_encode_s!=null? s.last_encode_s+' s':'-'}</b>`],
+    ['Ruang', `<b>${s.free_gb!=null? s.free_gb+' GB':'-'}</b>`],
+    ['Suhu', `<b>${s.temp_c!=null? s.temp_c+'°C':'-'}</b>`],
+    ['IP', `<b>${s.ip||'-'}</b>`],
+    ['Ralat', `<b class="bad">${s.error||s.last_error||''}</b>`],
+  ];
+  return r.map(([a,b])=>`<div class="row"><span>${a}</span>${b}</div>`).join('');
+}
+async function tick(){
+  try{
+    const s = await fetch('/api/status').then(r=>r.json());
+    pill.textContent = (s.mode||'').toUpperCase(); curMode.textContent = (s.mode||'').toUpperCase();
+    statusRows.innerHTML = rows(s);
+    if (s.ssh_pub) sshpub.textContent = s.ssh_pub;
+  }catch(e){ pill.textContent = 'offline'; }
+}
+async function loadMini(){ const r = await fetch('/api/recent').then(r=>r.json()); mini.innerHTML = r.slice(0,6).map(p=>`<a href="${p.url}" target="_blank"><img loading="lazy" src="${p.url}"></a>`).join(''); }
+async function loadGallery(){ const r = await fetch('/api/recent').then(r=>r.json()); gallery.innerHTML = r.map(p=>`<a href="${p.url}" target="_blank" download><img loading="lazy" src="${p.url}" title="${p.name}"></a>`).join('') || '<p class=note>Belum ada gambar.</p>'; }
+loadCfg(); tick(); loadMini(); setInterval(tick, 2000); setInterval(loadMini, 8000);
+fetch('/api/time',{method:'POST',body:JSON.stringify({epoch_ms:Date.now(),pin:PIN})});
+</script>
+</body>
+</html>

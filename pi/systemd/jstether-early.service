@@ -1,0 +1,14 @@
+[Unit]
+Description=JohorStudio Tether - mode check (button / power-cycle escape to SETUP)
+After=local-fs.target jstether-config.service
+RequiresMountsFor=/boot/firmware
+Before=jstether-net.service jstether.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=PYTHONPATH=/opt/jstether
+ExecStart=/usr/bin/python3 -m jstether.early
+
+[Install]
+WantedBy=multi-user.target

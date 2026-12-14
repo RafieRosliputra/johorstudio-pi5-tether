@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JohorStudio Tether · Pilih mode</title>
+<style>
+  :root{--g:#3c9a6a;--ink:#1f2430;--sub:#5b6170}
+  *{box-sizing:border-box}
+  body{margin:0;font:16px/1.4 -apple-system,system-ui,sans-serif;color:var(--ink);background:#f4f5f8}
+  header{background:var(--g);color:#fff;padding:16px 20px;font-weight:700;font-size:18px}
+  main{max-width:520px;margin:0 auto;padding:16px}
+  h2{font-size:17px;margin:8px 0 12px}
+  .mode{display:block;width:100%;border:2px solid;border-radius:14px;padding:16px;margin:0 0 12px;
+        text-align:left;font:inherit;cursor:pointer;background:#fff}
+  .mode b{display:block;font-size:20px}
+  .mode span{color:var(--sub);font-size:14px}
+  .server{border-color:#3b6fd6}.server.on{background:#dde8fb}
+  .tablet{border-color:#8a4fd0}.tablet.on{background:#efe2fb}
+  .mac{border-color:#cf4b4b}.mac.on{background:#fbe0e0}
+  label{display:block;font-size:13px;color:var(--sub);margin:12px 0 4px;font-weight:600}
+  input{width:100%;padding:11px;border:1px solid #c8ccd6;border-radius:8px;font:inherit}
+  #hs{display:none}
+  .go{width:100%;margin-top:18px;padding:15px;border:0;border-radius:10px;background:var(--g);color:#fff;
+      font:700 17px system-ui;cursor:pointer}
+  .go:disabled{opacity:.4}
+  .msg{margin-top:14px;padding:12px;border-radius:8px;background:#fff6c9;display:none}
+  small{color:var(--sub)}
+</style>
+</head>
+<body>
+<header>JohorStudio Tether · SETUP</header>
+<main>
+  <h2>Pilih mode</h2>
+  <button class="mode server" data-m="server"><b>SERVER</b><span>Pi guna hotspot phone → upload ke TrueNAS</span></button>
+  <button class="mode tablet" data-m="tablet"><b>TABLET</b><span>WiFi Pi "JSTETHER" → tablet Android (ADB)</span></button>
+  <button class="mode mac" data-m="mac"><b>MAC</b><span>WiFi Pi "JSTETHER" → app Mac</span></button>
+
+  <div id="hs">
+    <label>Nama hotspot phone (SSID)</label><input id="ssid" autocomplete="off">
+    <label>Password hotspot</label><input id="psk" type="password" autocomplete="off">
+    <label>Hotspot ke-2 (pilihan)</label><input id="ssid2" placeholder="SSID">
+    <input id="psk2" type="password" placeholder="password" style="margin-top:6px">
+    <small>URL server boleh diisi kemudian di Setting → Server.</small>
+  </div>
+
+  <button class="go" id="go" disabled>SIMPAN &amp; REBOOT</button>
+  <div class="msg" id="msg"></div>
+  <p><small>Mode disimpan. Reboot biasa terus masuk mode ni. Nak tukar: Setting → Mode → "Tukar mode (bootloader)".</small></p>
+</main>
+<script>
+let mode = null;
+fetch('/api/time', {method:'POST', body: JSON.stringify({epoch_ms: Date.now()})}).catch(()=>{});
+fetch('/api/config').then(r=>r.json()).then(c=>{
+  if (c.hotspot && c.hotspot[0]) { ssid.value = c.hotspot[0].ssid || ''; psk.value = c.hotspot[0].psk || ''; }
+  if (c.hotspot && c.hotspot[1]) { ssid2.value = c.hotspot[1].ssid || ''; psk2.value = c.hotspot[1].psk || ''; }
+});
+document.querySelectorAll('.mode').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.mode').forEach(x => x.classList.remove('on'));
+  b.classList.add('on'); mode = b.dataset.m;
+  hs.style.display = mode === 'server' ? 'block' : 'none';
+  go.disabled = false;
+});
+go.onclick = async () => {
+  const body = {mode};
+  if (mode === 'server') {
+    if (!ssid.value) { show('Isi nama hotspot phone dulu.'); return; }
+    body.config = {hotspot: [{ssid: ssid.value, psk: psk.value}, {ssid: ssid2.value, psk: psk2.value}]};
+  }
+  go.disabled = true;
+  const r = await fetch('/api/mode', {method:'POST', body: JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:String(e)}));
+  if (r.ok) {
+    const where = mode === 'server' ? 'Pi akan join hotspot phone. UI: http://tether (Tailscale) / IP di OLED.'
+                                    : 'Join WiFi "JSTETHER", buka http://tether.local';
+    show('Disimpan: ' + mode.toUpperCase() + '. Pi reboot (~30 s). ' + where);
+  } else { show('Gagal: ' + (r.error || '?')); go.disabled = false; }
+};
+function show(t){ msg.textContent = t; msg.style.display = 'block'; }
+</script>
+</body>
+</html>

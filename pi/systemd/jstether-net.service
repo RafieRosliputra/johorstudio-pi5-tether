@@ -1,0 +1,15 @@
+[Unit]
+Description=JohorStudio Tether - WiFi for current mode
+After=NetworkManager.service jstether-early.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=PYTHONPATH=/opt/jstether
+ExecStartPre=/bin/sleep 2
+ExecStart=/usr/bin/python3 -m jstether.net apply
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

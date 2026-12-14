@@ -1,0 +1,354 @@
+"""Pi -> destination. One sender per mode: server (rclone), tablet (adb), mac (HTTP)."""
+import concurrent.futures as cf
+import hashlib
+import json
+import logging
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from . import config
+
+log = logging.getLogger("send")
+
+
+def run(cmd, timeout=120):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout + p.stderr).strip()
+    except subprocess.TimeoutExpired:
+        return 124, "timeout"
+    except OSError as e:
+        return 127, str(e)
+
+
+def file_for(row, cfg):
+    """WebP for JPEGs; the RAW itself when send_raw is on."""
+    if row["kind"] == "jpg":
+        return Path(row["webp"])
+    return Path(row["orig"])
+
+
+# ======================================================================= SERVER
+class ServerSender:
+    name = "server"
+
+    def __init__(self, state):
+        self.state = state
+        self.rclone = os.environ.get("JST_RCLONE") or shutil.which("rclone") or "rclone"
+        self.conf = config.STATE / "rclone.conf"
+        self._sig = None
+
+    def _write_conf(self, s):
+        sig = json.dumps(s, sort_keys=True)
+        if sig == self._sig and self.conf.exists():
+            return
+        lines = ["[jst]"]
+        if s["type"] == "webdav":
+            rc, pw = run([self.rclone, "obscure", s["password"]], 20) if s["password"] else (0, "")
+            if rc != 0:
+                raise RuntimeError("rclone obscure failed: " + pw)
+            lines += ["type = webdav", f"url = {s['url']}", f"vendor = {s['vendor'] or 'other'}",
+                      f"user = {s['user']}", f"pass = {pw}"]
+        elif s["type"] == "sftp":
+            lines += ["type = sftp", f"host = {s['host']}", f"user = {s['user']}",
+                      f"port = {s['port']}", "key_file = /var/lib/jstether/id_ed25519",
+                      "shell_type = unix", "md5sum_command = none", "sha1sum_command = none"]
+        elif s["type"] == "local":          # tests
+            lines += ["type = local"]
+        self.conf.write_text("\n".join(lines) + "\n")
+        os.chmod(self.conf, 0o600)
+        self._sig = sig
+
+    def ready(self):
+        s = config.load()["server"]
+        if s["type"] == "none":
+            return False, "server tak diset"
+        if s["type"] == "webdav" and not s["url"]:
+            return False, "isi URL WebDAV dalam Setting → Server"
+        if s["type"] == "sftp" and not s["host"]:
+            return False, "isi host SFTP"
+        return True, s["type"]
+
+    def send(self, row):
+        s = config.load()["server"]
+        self._write_conf(s)
+        src = file_for(row, s)
+        folder = s["folder"].strip("/")
+        dst = f"jst:{folder}/{row['day']}/{src.name}" if folder else f"jst:{row['day']}/{src.name}"
+        rc, out = run([self.rclone, "--config", str(self.conf), "copyto", str(src), dst,
+                       "--retries", "1", "--low-level-retries", "3", "--timeout", "60s",
+                       "--contimeout", "15s"], timeout=600)
+        return rc == 0, out[-300:]
+
+
+class Beacon(threading.Thread):
+    """Mode SERVER: tell a URL our LAN IP so the phone can find the UI."""
+    daemon = True
+
+    def __init__(self, state):
+        super().__init__(name="beacon")
+        self.state = state
+
+    def run(self):
+        while not self.state.stopping:
+            url = config.load()["server"].get("beacon_url")
+            if url and config.get_mode() == "server":
+                body = json.dumps({"host": socket.gethostname(), "ip": local_ip(), "t": int(time.time())}).encode()
+                try:
+                    urllib.request.urlopen(urllib.request.Request(
+                        url, data=body, method="POST", headers={"Content-Type": "application/json"}), timeout=8)
+                except Exception as e:
+                    log.debug("beacon: %s", e)
+            time.sleep(30)
+
+
+def local_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return "-"
+    finally:
+        s.close()
+
+
+# ======================================================================= TABLET
+LEASES = [Path("/var/lib/NetworkManager/dnsmasq-wlan0.leases")]
+
+
+def lease_ips():
+    files = [Path(p) for p in os.environ.get("JST_LEASES", "").split(":") if p] or LEASES
+    ips = []
+    for f in files:
+        try:
+            for line in f.read_text().splitlines():
+                parts = line.split()
+                if len(parts) >= 3:
+                    ips.append(parts[2])
+        except OSError:
+            pass
+    return ips
+
+
+class TabletSender:
+    name = "tablet"
+
+    def __init__(self, state):
+        self.state = state
+        self.adb = os.environ.get("JST_ADB") or shutil.which("adb") or "adb"
+        self.serial = None
+        self._last_scan = 0
+
+    def _devices(self):
+        rc, out = run([self.adb, "devices"], 15)
+        return [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("device")]
+
+    def _try(self, ip, port):
+        serial = f"{ip}:{port}"
+        run([self.adb, "connect", serial], 10)
+        return serial if serial in self._devices() else None
+
+    def connect(self):
+        t = config.load()["tablet"]
+        if self.serial and self.serial in self._devices():
+            return self.serial
+        # USB-attached tablet (option C)
+        usb = [d for d in self._devices() if ":" not in d]
+        if usb:
+            self.serial = usb[0]
+            return self.serial
+        ips = [t["ip"]] if t.get("ip") else []
+        ips += [ip for ip in lease_ips() if ip not in ips]
+        for ip in ips:
+            s = self._try(ip, int(t.get("port") or 5555))
+            if s:
+                self.serial = s
+                return s
+        # wireless debugging uses a random port: scan, connect, then pin it to 5555
+        if t.get("scan", True) and time.time() - self._last_scan > 60:
+            self._last_scan = time.time()
+            for ip in ips:
+                for port in scan_ports(ip):
+                    s = self._try(ip, port)
+                    if s:
+                        run([self.adb, "-s", s, "tcpip", str(int(t.get("port") or 5555))], 15)
+                        time.sleep(2)
+                        s2 = self._try(ip, int(t.get("port") or 5555))
+                        self.serial = s2 or s
+                        return self.serial
+        self.serial = None
+        return None
+
+    def ready(self):
+        s = self.connect()
+        return (True, s) if s else (False, "tablet tak dijumpai (join WiFi JSTETHER + ADB)")
+
+    def send(self, row):
+        s = self.connect()
+        if not s:
+            return False, "tablet tak disambung"
+        t = config.load()["tablet"]
+        src = file_for(row, t)
+        folder = f"{t['folder'].rstrip('/')}/{row['day']}"
+        run([self.adb, "-s", s, "shell", "mkdir", "-p", folder], 20)
+        remote = f"{folder}/{src.name}"
+        rc, out = run([self.adb, "-s", s, "push", str(src), remote], 300)
+        if rc != 0 or "error" in out.lower():
+            self.serial = None
+            return False, out[-300:]
+        run([self.adb, "-s", s, "shell", "am", "broadcast", "-a",
+             "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{remote}"], 20)
+        return True, out[-120:]
+
+    def pair(self, ip, port, code):
+        rc, out = run([self.adb, "pair", f"{ip}:{port}", str(code)], 30)
+        ok = rc == 0 and "success" in out.lower()
+        if ok:
+            config.update({"tablet": {"ip": ip}})
+        return ok, out
+
+
+def scan_ports(ip, lo=30000, hi=50000, workers=256, timeout=0.25):
+    def probe(p):
+        try:
+            with socket.create_connection((ip, p), timeout=timeout):
+                return p
+        except OSError:
+            return None
+    with cf.ThreadPoolExecutor(workers) as ex:
+        return [p for p in ex.map(probe, range(lo, hi)) if p]
+
+
+# ========================================================================== MAC
+SERVICE = "_jstether._tcp.local."
+
+
+class MacSender:
+    name = "mac"
+
+    def __init__(self, state):
+        self.state = state
+        self.macs = {}
+        self.zc = None
+        self._hb = 0
+        self._start_discovery()
+
+    def _start_discovery(self):
+        try:
+            from zeroconf import ServiceBrowser, ServiceStateChange, Zeroconf
+        except ImportError:
+            log.warning("python3-zeroconf missing: Mac must be set manually")
+            return
+        self.zc = Zeroconf()
+
+        def on_change(zeroconf, service_type, name, state_change):
+            short = name.replace("." + SERVICE, "")
+            if state_change is ServiceStateChange.Removed:
+                self.macs.pop(short, None)
+                return
+            info = zeroconf.get_service_info(service_type, name, timeout=3000)
+            if info:
+                v4 = [a for a in info.parsed_addresses() if ":" not in a]
+                if v4:
+                    self.macs[short] = (v4[0], info.port, time.time())
+                    log.info("Mac found: %s %s:%s", short, v4[0], info.port)
+
+        ServiceBrowser(self.zc, SERVICE, handlers=[on_change])
+
+    def target(self):
+        man = (config.load()["mac"].get("manual") or "").strip()
+        if man:
+            host, _, port = man.rpartition(":") if ":" in man else (man, "", "47800")
+            return ("manual", host or man, int(port or 47800))
+        if not self.macs:
+            return None
+        name, (h, p, _) = max(self.macs.items(), key=lambda kv: kv[1][2])
+        return (name, h, p)
+
+    def ready(self):
+        t = self.target()
+        return (True, t[0]) if t else (False, "Mac tak dijumpai (buka app JohorStudio Tether)")
+
+    def _post(self, host, port, path, data, headers, timeout):
+        req = urllib.request.Request(f"http://{host}:{port}{path}", data=data, method="POST",
+                                     headers={**headers, "Connection": "close"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status
+
+    def heartbeat(self):
+        t = self.target()
+        if not t or time.time() - self._hb < 2:
+            return
+        self._hb = time.time()
+        body = json.dumps({"host": socket.gethostname(), "ip": local_ip(),
+                           "camera": self.state.get("camera"), "queue": self.state.get("pending", 0),
+                           "sent": self.state.get("sent", 0)}).encode()
+        try:
+            self._post(t[1], t[2], "/status", body, {"Content-Type": "application/json"}, 3)
+        except Exception:
+            pass
+
+    def send(self, row):
+        t = self.target()
+        if not t:
+            return False, "Mac tak dijumpai"
+        src = file_for(row, None)
+        data = src.read_bytes()
+        q = urllib.parse.urlencode({"name": src.name})
+        ctype = "image/webp" if src.suffix.lower() == ".webp" else "application/octet-stream"
+        try:
+            st = self._post(t[1], t[2], f"/upload?{q}", data,
+                            {"Content-Type": ctype, "X-SHA256": hashlib.sha256(data).hexdigest()}, 120)
+        except Exception as e:
+            return False, str(e)[:300]
+        return st == 200, f"HTTP {st}"
+
+
+SENDERS = {"server": ServerSender, "tablet": TabletSender, "mac": MacSender}
+
+
+class SenderLoop:
+    def __init__(self, store, state, wake, mode):
+        self.store, self.state, self.wake, self.mode = store, state, wake, mode
+        self.sender = SENDERS[mode](state)
+
+    def run(self):
+        backoff = 1
+        last_ready = 0
+        while not self.state.stopping:
+            if hasattr(self.sender, "heartbeat"):
+                self.sender.heartbeat()
+            self._counts()
+            row = self.store.next_pending(self.mode)
+            if not row:
+                self.wake.wait(1.0)
+                self.wake.clear()
+                if time.time() - last_ready > 10:
+                    last_ready = time.time()
+                    ok, info = self.sender.ready()
+                    self.state.set(dest_ok=ok, dest_info=info)
+                continue
+            ok, info = self.sender.send(row)
+            self.store.mark(row["id"], self.mode, ok, None if ok else info)
+            if ok:
+                backoff = 1
+                self.state.bump("sent")
+                self.state.set(dest_ok=True, last_sent=row["name"], error=None)
+                log.info("sent %s -> %s", row["name"], self.mode)
+            else:
+                self.state.set(dest_ok=False, dest_info=info)
+                log.warning("send %s failed: %s", row["name"], info)
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 30)
+
+    def _counts(self):
+        c = self.store.counts(self.mode)
+        self.state.set(pending=c.get("pending", 0), done=c.get("done", 0))

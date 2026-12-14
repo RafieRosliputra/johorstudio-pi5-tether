@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs INSIDE the Raspberry Pi OS Lite image (chroot via GitHub Actions arm-runner).
-# The image's boot partition is mounted at /boot here.
+# JohorStudio Tether v2 — runs INSIDE the Raspberry Pi OS Lite arm64 image (chroot via
+# GitHub Actions arm-runner). Boot partition is mounted at /boot (or /boot/firmware).
 set -euxo pipefail
 
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,48 +10,68 @@ test -f "$BOOT/config.txt"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
+
+# required
 apt-get install -y --no-install-recommends \
-    gphoto2 libgphoto2-6t64 python3-zeroconf python3-pil python3-pip \
-    i2c-tools avahi-daemon rfkill \
-  || apt-get install -y --no-install-recommends \
-    gphoto2 python3-zeroconf python3-pil python3-pip i2c-tools avahi-daemon rfkill
-pip3 install --break-system-packages --no-cache-dir luma.oled
-python3 -c "import zeroconf, PIL, luma.oled; print('python deps ok')"
-gphoto2 --version | head -3
+    gphoto2 python3-gphoto2 python3-zeroconf python3-pil python3-pip python3-cffi \
+    libvips-tools webp adb rclone avahi-daemon dnsmasq-base iw rfkill i2c-tools \
+    openssh-client network-manager ca-certificates curl
+# libvips runtime name differs between releases
+apt-get install -y --no-install-recommends libvips42t64 || apt-get install -y --no-install-recommends libvips42
 
-# --- tether service ---------------------------------------------------------
+pip3 install --break-system-packages --no-cache-dir pyvips luma.oled
+
+# optional: Tailscale (remote access in mode SERVER). Never fail the build on it.
+if curl -fsSL https://tailscale.com/install.sh -o /tmp/ts.sh; then
+    sh /tmp/ts.sh || echo "tailscale install skipped"
+fi
+
+# --- v2 code -----------------------------------------------------------------
+rm -rf /opt/jstether
 install -d /opt/jstether
-install -m 755 "$SRC/pi/jstether.py" /opt/jstether/jstether.py
-install -m 644 "$SRC/pi/jstether.service" /etc/systemd/system/jstether.service
-: > /etc/jstether.env
-systemctl enable jstether.service
+cp -r "$SRC/pi/jstether" /opt/jstether/jstether
+find /opt/jstether -name __pycache__ -prune -exec rm -rf {} +
+install -m 755 "$SRC/pi/bin/jstether-mode" /usr/local/bin/jstether-mode
+for u in "$SRC"/pi/systemd/*; do install -m 644 "$u" /etc/systemd/system/; done
+PYTHONPATH=/opt/jstether python3 -c "import jstether.main, jstether.webui, jstether.senders, jstether.net, jstether.early, gphoto2, pyvips, zeroconf; print('v2 imports ok', pyvips.version(0), pyvips.version(1))"
+gphoto2 --version | head -3
+rclone version | head -1
+adb version | head -1
 
-# --- settings-from-SD service -------------------------------------------------
+systemctl enable jstether-early.service jstether-net.service jstether.service
+systemctl set-default jstether-setup.target
+install -d "$BOOT/jstether"
+echo setup > "$BOOT/jstether/mode"
+echo 0 > "$BOOT/jstether/bootcount"
+install -d -m 755 /data
+
+# --- settings-from-SD (v1, kept: user/password/hostname/backup WiFi) ----------
 install -m 755 "$SRC/image/jstether-config" /usr/local/sbin/jstether-config
 install -m 644 "$SRC/image/jstether-config.service" /etc/systemd/system/jstether-config.service
 systemctl enable jstether-config.service
-install -m 644 "$SRC/image/jstether.txt" "$BOOT/jstether.txt"
+[ -f "$BOOT/jstether.txt" ] || install -m 644 "$SRC/image/jstether.txt" "$BOOT/jstether.txt"
 
-# --- I2C for the OLED ---------------------------------------------------------
+# --- I2C for the OLED -----------------------------------------------------------
 grep -q '^dtparam=i2c_arm=on' "$BOOT/config.txt" || echo 'dtparam=i2c_arm=on' >> "$BOOT/config.txt"
 grep -q '^i2c-dev' /etc/modules || echo 'i2c-dev' >> /etc/modules
 
-# --- SSH on, no first-boot user wizard (jstether-config creates the user) -------
+# --- SSH on, no first-boot wizard (jstether-config creates the user) ------------
 systemctl enable ssh || true
 rm -f /etc/ssh/sshd_config.d/rename_user.conf
 systemctl mask userconfig.service 2>/dev/null || true
-# Newer images use cloud-init for Imager settings; we use jstether.txt instead
 if [ -d /etc/cloud ]; then touch /etc/cloud/cloud-init.disabled; fi
 [ -f "$BOOT/user-data" ] && mv "$BOOT/user-data" "$BOOT/user-data.unused" || true
 
-# --- defaults ---------------------------------------------------------------
-echo jstether > /etc/hostname
-sed -i 's/^127\.0\.1\.1.*/127.0.1.1\tjstether/' /etc/hosts
-echo "JohorStudio Tether image built $(date -u +%Y-%m-%d)" > /etc/jstether-release
+# --- faster boot: nothing waits for "online", no apt timers at events -------------
+systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
+systemctl mask apt-daily.timer apt-daily-upgrade.timer man-db.timer 2>/dev/null || true
 
-# Desktop auto-mounters grab the camera; Lite has none, but make sure
+# --- defaults ---------------------------------------------------------------------
+echo tether > /etc/hostname
+sed -i 's/^127\.0\.1\.1.*/127.0.1.1\ttether/' /etc/hosts
+echo "JohorStudio Tether v2 image built $(date -u +%Y-%m-%d)" > /etc/jstether-release
 systemctl --global mask gvfs-gphoto2-volume-monitor.service 2>/dev/null || true
 
 apt-get clean
 rm -rf /var/lib/apt/lists/*
-echo "customize done"
+echo "customize v2 done"
