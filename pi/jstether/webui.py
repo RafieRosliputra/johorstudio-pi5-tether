@@ -87,6 +87,15 @@ def make_handler(ctx):
                 return self._json(config.public(config.load()))
             if p == "/api/recent":
                 return self._json(recent())
+            if p == "/api/days":
+                out = []
+                for d in store.days():
+                    folder = config.DATA / d["day"]
+                    du = lambda sub: sum(f.stat().st_size for f in (folder / sub).glob("*") if f.is_file()) \
+                        if (folder / sub).is_dir() else 0
+                    out.append({"day": d["day"], "photos": d["n"], "orig_mb": round(du("orig") / 1e6, 1),
+                                "webp_mb": round(du("webp") / 1e6, 1), "pending": store.pending_in_day(d["day"])})
+                return self._json(out)
             if p == "/api/log":
                 out = subprocess.run(["journalctl", "-u", "jstether", "-n", "200", "--no-pager"],
                                      capture_output=True, text=True).stdout if shutil.which("journalctl") else ""
@@ -164,6 +173,13 @@ def make_handler(ctx):
                 n = sum(store.enqueue_backlog(d, cfg.get("send_raw")) for d in config.dests_for(mode, cfg))
                 ctx["send_wake"].set()
                 return self._json({"ok": True, "queued": n})
+            if p == "/api/delete":
+                return self._json(delete(body))
+            if p == "/api/notify/test":
+                from .findme import notify, topic
+                from .senders import local_ip
+                ok = notify(local_ip(), mode)
+                return self._json({"ok": ok, "topic": topic()})
             if p == "/api/tablets":
                 tab = ctx.get("tablet")
                 if not tab:
@@ -198,11 +214,49 @@ def make_handler(ctx):
             pass
         if mode in config.SENDER_MODES:
             s["last_error"] = store.last_error(mode)
+        n = config.load().get("notify") or {}
+        if n.get("topic"):
+            s["ntfy"] = (n.get("url") or "https://ntfy.sh").rstrip("/") + "/" + n["topic"]
         try:
             s["ssh_pub"] = (config.STATE / "id_ed25519.pub").read_text().strip()
         except OSError:
             pass
         return s
+
+    def delete(body):
+        """what: all (orig+webp+record) | webp (keep originals) ; scope: day or ids.
+        Files under /data only. Camera card still has its own copy (PC+Camera)."""
+        what = body.get("what", "all")
+        day, ids = body.get("day"), body.get("ids")
+        if what not in ("all", "webp") or not (day or ids or body.get("everything")):
+            return {"ok": False, "error": "pilih hari / gambar"}
+        rows = store.photos(day=day, ids=ids) if (day or ids) else store.photos()
+        root = config.DATA.resolve()
+        n = freed = 0
+        for r in rows:
+            paths = [r.get("webp")] if what == "webp" else [r.get("orig"), r.get("webp")]
+            for pth in paths:
+                if not pth:
+                    continue
+                f = Path(pth).resolve()
+                if root in f.parents and f.is_file():
+                    freed += f.stat().st_size
+                    f.unlink()
+            if what == "webp":
+                store.clear_webp(r["id"])
+            else:
+                store.forget(r["id"])
+            n += 1
+        if what == "all":                       # tidy empty day folders
+            for d in {r["day"] for r in rows}:
+                folder = config.DATA / d
+                for sub in ("webp", "orig", ""):
+                    try:
+                        (folder / sub).rmdir() if sub else folder.rmdir()
+                    except OSError:
+                        pass
+        log.info("delete %s: %d photos, %.1f MB", what, n, freed / 1e6)
+        return {"ok": True, "deleted": n, "freed_mb": round(freed / 1e6, 1)}
 
     def recent():
         out = []
@@ -213,7 +267,7 @@ def make_handler(ctx):
                     rel = rel.relative_to(config.DATA.resolve())
                 except ValueError:
                     continue
-                out.append({"name": r["name"], "url": "/files/" + urllib.parse.quote(str(rel)),
+                out.append({"id": r["id"], "name": r["name"], "url": "/files/" + urllib.parse.quote(str(rel)),
                             "created": r["created"], "encode_s": r["encode_s"]})
         return out
 

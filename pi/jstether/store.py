@@ -140,6 +140,41 @@ class Store:
         with self.lock:
             return self.db.execute("SELECT COUNT(*) n FROM photos").fetchone()["n"]
 
+    def days(self):
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT day, COUNT(*) n, SUM(size) bytes, MIN(created) first, MAX(created) last "
+                "FROM photos GROUP BY day ORDER BY day DESC").fetchall()]
+
+    def pending_in_day(self, day):
+        with self.lock:
+            return self.db.execute(
+                "SELECT COUNT(*) n FROM sends s JOIN photos p ON p.id=s.photo_id "
+                "WHERE p.day=? AND s.state='pending'", (day,)).fetchone()["n"]
+
+    def photos(self, day=None, ids=None):
+        q, a = "SELECT * FROM photos", ()
+        if ids:
+            q += " WHERE id IN (%s)" % ",".join("?" * len(ids))
+            a = tuple(int(i) for i in ids)
+        elif day:
+            q, a = q + " WHERE day=?", (day,)
+        with self.lock:
+            return [dict(r) for r in self.db.execute(q, a).fetchall()]
+
+    def forget(self, pid):
+        """Photo deleted from disk: drop it and its queued sends."""
+        with self.lock:
+            self.db.execute("DELETE FROM sends WHERE photo_id=?", (pid,))
+            self.db.execute("DELETE FROM photos WHERE id=?", (pid,))
+            self.db.commit()
+
+    def clear_webp(self, pid):
+        with self.lock:
+            self.db.execute("UPDATE photos SET webp=NULL WHERE id=?", (pid,))
+            self.db.execute("UPDATE sends SET state='skip' WHERE photo_id=? AND state='pending'", (pid,))
+            self.db.commit()
+
     def get(self, pid):
         with self.lock:
             r = self.db.execute("SELECT * FROM photos WHERE id=?", (pid,)).fetchone()

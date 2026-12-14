@@ -14,7 +14,7 @@ apt-get update
 # required
 apt-get install -y --no-install-recommends \
     gphoto2 python3-zeroconf python3-pil python3-pip python3-cffi \
-    libvips-tools webp adb rclone avahi-daemon dnsmasq-base iw rfkill i2c-tools \
+    libvips-tools webp adb rclone avahi-daemon avahi-utils dnsmasq-base iw rfkill i2c-tools \
     openssh-client network-manager ca-certificates curl
 # libvips runtime name differs between releases
 apt-get install -y --no-install-recommends libvips42t64 || apt-get install -y --no-install-recommends libvips42
@@ -73,7 +73,7 @@ if [ -d /etc/cloud ]; then touch /etc/cloud/cloud-init.disabled; fi
 systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 systemctl mask apt-daily.timer apt-daily-upgrade.timer man-db.timer 2>/dev/null || true
 
-# --- WiFi: never ship soft-blocked (rafi 2026-12-14: JSTETHER-SETUP not visible) -----
+# --- WiFi: never ship soft-blocked (rafi 2026-12-14: tether.setup not visible) -----
 install -d /var/lib/systemd/rfkill
 for f in /var/lib/systemd/rfkill/*wlan; do [ -f "$f" ] && echo 0 > "$f"; done
 raspi-config nonint do_wifi_country MY 2>/dev/null || true      # best effort in chroot; repeated at runtime

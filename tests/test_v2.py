@@ -142,14 +142,14 @@ def test_modectl_and_net_dryrun(env):
     assert "set-default jstether-mac.target" in out and "reboot" in out
     assert (tmp / "boot/jstether/mode").read_text().strip() == "mac"
     e2 = dict(e, JST_DNSMASQ_DIR=str(tmp / "dnsmasq"))
-    for mode, needle in (("setup", "JSTETHER-SETUP"), ("tablet", "802-11-wireless.mode ap"),
+    for mode, needle in (("setup", "tether.setup"), ("tablet", "802-11-wireless.mode ap"),
                          ("server", "con down jst-ap")):
         write_cfg(tmp, {"hotspot": [{"ssid": "RafiPhone", "psk": "abcdefgh"}]})
         out = subprocess.run([sys.executable, "-m", "jstether.net", "apply", mode], env=e2,
                              capture_output=True, text=True, check=True).stdout
         assert needle in out, out
         assert "rfkill unblock wifi" in out and "radio wifi on" in out, out   # rafi 2026-12-14 fix
-        assert "abcdefgh" not in out and "johorstudio" not in out     # psk masked in logs
+        assert "abcdefgh" not in out and "21212121" not in out     # psk masked in logs
     dns = (tmp / "dnsmasq/jstether.conf").read_text()
     assert "tether.local" in dns
 
@@ -280,9 +280,9 @@ def test_tablet_mode_adb(env):
         shoot(tmp, "capt0000.jpg")
         got = wait(lambda: list(tab.rglob("*.webp")), 30)
         assert got, (tmp / "daemon.log").read_text()
-        assert "/sdcard/DCIM/JSTether/" in str(got[0])
+        assert "/sdcard/Download/" in str(got[0])
         calls = (tmp / "adb.calls").read_text()
-        assert "content call --uri content://media --method scan_file --arg /sdcard/DCIM/JSTether/" in calls
+        assert "content call --uri content://media --method scan_file --arg /sdcard/Download/" in calls
         assert "MEDIA_SCANNER_SCAN_FILE" not in calls          # fallback not needed
         r = api(url, "/api/tablet/pair", {"ip": "10.42.0.23", "port": "41234", "code": "123456"})
         assert r["ok"]
@@ -480,3 +480,55 @@ def test_offline_tablet_does_not_block_other(env):
         assert wait(lambda: len(list((tab / "TAB-B").rglob("*.webp"))) == 2, 90), (tmp / "daemon.log").read_text()[-2000:]
     finally:
         p.terminate()
+
+
+def test_delete_photos_from_dashboard(env):
+    """Rafi 2026-12-14: padam gambar dalam Pi dari dashboard - dipilih / WebP sahaja / satu hari / semua."""
+    e, tmp = env
+    write_cfg(tmp, {"mac": {"manual": "127.0.0.1:9"}})      # nothing listens -> sends stay pending
+    set_mode(tmp, "mac")
+    p, url = start_daemon(e, tmp)
+    try:
+        for i in range(4):
+            shoot(tmp, f"capt{i:04d}.jpg")
+        assert wait(lambda: len([r for r in api(url, "/api/recent")]) == 4, 30), (tmp / "daemon.log").read_text()
+        days = api(url, "/api/days")
+        assert len(days) == 1 and days[0]["photos"] == 4 and days[0]["pending"] == 4
+        day = days[0]["day"]
+        rec = api(url, "/api/recent")
+        assert all("id" in r for r in rec)
+        # 1) selected photo: original + webp gone, its queued send cancelled
+        r = api(url, "/api/delete", {"what": "all", "ids": [rec[0]["id"]]})
+        assert r["ok"] and r["deleted"] == 1 and r["freed_mb"] >= 0
+        assert api(url, "/api/days")[0]["photos"] == 3
+        assert api(url, "/api/days")[0]["pending"] == 3
+        # 2) webp only for the day: originals stay
+        r = api(url, "/api/delete", {"what": "webp", "day": day})
+        assert r["deleted"] == 3
+        assert not list((tmp / "data" / day / "webp").glob("*"))
+        assert len(list((tmp / "data" / day / "orig").glob("*"))) == 3
+        # refuses with no scope
+        assert not api(url, "/api/delete", {"what": "all"})["ok"]
+        # 3) everything
+        r = api(url, "/api/delete", {"what": "all", "everything": True})
+        assert r["deleted"] == 3
+        assert api(url, "/api/days") == []
+        assert not (tmp / "data" / day).exists()
+        assert wait(lambda: api(url, "/api/status")["pending"] == 0, 10)
+        # ntfy topic created, shown masked-free in config
+        assert api(url, "/api/config")["notify"]["topic"].startswith("jstether-")
+    finally:
+        p.terminate()
+
+
+def test_dns_names_in_ap_modes(env):
+    e, tmp = env
+    from importlib import reload
+    os.environ.update(JST_DATA=e["JST_DATA"], JST_STATE=e["JST_STATE"], JST_BOOT=e["JST_BOOT"], JST_DRYRUN="1")
+    sys.path.insert(0, str(PI))
+    from jstether import config, net
+    reload(config); reload(net)
+    body = net.write_dns(captive=False)
+    txt = (net.DNSMASQ_DIR / "jstether.conf").read_text()
+    for n in ("tether.local", "jstether.local", "jstether"):
+        assert f"address=/{n}/10.42.0.1" in txt

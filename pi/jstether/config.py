@@ -21,8 +21,8 @@ SENDER_MODES = ("server", "tablet", "mac", "hotspot")
 CLIENT_MODES = ("server", "hotspot")       # Pi joins the phone hotspot
 
 DEFAULTS = {
-    "ap": {"ssid": "JSTETHER", "psk": "johorstudio", "band": "a", "channel": 36},
-    "setup_ap": {"ssid": "JSTETHER-SETUP", "psk": "johorstudio"},
+    "ap": {"ssid": "tether.local", "psk": "21212121", "band": "a", "channel": 36},   # WPA2 min 8 aksara
+    "setup_ap": {"ssid": "tether.setup", "psk": "21212121"},
     "hotspot": [{"ssid": "merak10", "psk": ""}, {"ssid": "", "psk": ""}],
     "rescue_ap_after_s": 120,
     "server": {
@@ -36,13 +36,14 @@ DEFAULTS = {
         "folder": "JSTether",
         "beacon_url": "",            # optional: POST {"ip":..} here every 30 s
     },
-    "tablet": {"ip": "", "port": 5555, "folder": "/sdcard/DCIM/JSTether", "scan": True,
+    "tablet": {"ip": "", "port": 5555, "folder": "/sdcard/Download", "by_day": False, "scan": True,
                "targets": []},          # serials ticked in UI; empty = first paired tablet
     "mac": {"manual": ""},           # "ip:port" when Bonjour is blocked
     "webp": {"q": 50, "max_px": 0, "effort": 2},
     "send_raw": False,
     "keep_days": 0,
     "min_free_gb": 2,
+    "notify": {"enabled": True, "url": "https://ntfy.sh", "topic": ""},   # link to phone (findme.py)
     "event": "",                     # optional folder suffix: 20261214-<event>
     "ui_pin": "",
 }

@@ -267,7 +267,7 @@ class TabletSender:
         addr = self.connect()
         if addr:
             return True, addr
-        net = "hotspot sama dengan Pi" if config.get_mode() == "hotspot" else "WiFi JSTETHER"
+        net = "hotspot sama dengan Pi" if config.get_mode() == "hotspot" else "WiFi tether.local"
         return False, f"tablet tak dijumpai (join {net} + Wireless debugging ON)"
 
     def send(self, row, serial=None):
@@ -276,7 +276,9 @@ class TabletSender:
             return False, f"tablet {serial or ''} tak disambung".replace("  ", " ")
         t = config.load()["tablet"]
         src = file_for(row, t)
-        folder = f"{t['folder'].rstrip('/')}/{row['day']}"
+        folder = t['folder'].rstrip('/') or "/sdcard/Download"
+        if t.get("by_day"):
+            folder = f"{folder}/{row['day']}"
         run([self.adb, "-s", addr, "shell", "mkdir", "-p", folder], 20)
         remote = f"{folder}/{src.name}"
         rc, out = run([self.adb, "-s", addr, "push", str(src), remote], 300)

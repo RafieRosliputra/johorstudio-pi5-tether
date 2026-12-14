@@ -1,11 +1,11 @@
 """WiFi per mode (NetworkManager / nmcli).
 
-setup  : AP JSTETHER-SETUP + captive DNS (every name -> 10.42.0.1)
-tablet : AP JSTETHER (tether.local -> 10.42.0.1)
-mac    : AP JSTETHER
+setup  : AP tether.setup + captive DNS (every name -> 10.42.0.1)
+tablet : AP tether.local (tether.local -> 10.42.0.1)
+mac    : AP tether.local
 server  : client of phone hotspot (jst-hs1/jst-hs2 + v1 jstether-wifi1/2);
          phone USB-tethering (usb0) also works and then the AP runs too;
-         rescue AP JSTETHER-RESCUE if no uplink after N s (mode unchanged).
+         rescue AP tether.rescue if no uplink after N s (mode unchanged).
 hotspot: same WiFi as server (Pi joins phone hotspot); tablet joins it too.
 """
 import logging
@@ -111,8 +111,8 @@ def write_dns(captive):
         body = (f"address=/#/{AP_IP}\n"
                 f"dhcp-option-force=114,http://{AP_IP}/setup\n")
     else:
-        body = (f"address=/tether.local/{AP_IP}\naddress=/tether/{AP_IP}\n"
-                f"address=/jstether.local/{AP_IP}\n")
+        body = "".join(f"address=/{n}/{AP_IP}\n"
+                       for n in ("tether.local", "tether", "jstether.local", "jstether"))
     (DNSMASQ_DIR / "jstether.conf").write_text(body)
 
 
@@ -264,7 +264,7 @@ class NetWatch:
                 log.warning("no hotspot after %ss -> rescue AP", limit)
                 write_dns(captive=False)
                 a = cfg["ap"]
-                up_ap("jst-ap", "JSTETHER-RESCUE", a["psk"], "bg")
+                up_ap("jst-ap", "tether.rescue", a["psk"], "bg")
                 self.rescue = True
             time.sleep(5)
 

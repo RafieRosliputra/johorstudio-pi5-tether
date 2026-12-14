@@ -25,7 +25,8 @@
   .btn{display:inline-block;padding:11px 16px;border:0;border-radius:9px;background:var(--g);color:#fff;font:700 14px system-ui;cursor:pointer;margin:10px 6px 0 0}
   .btn.red{background:#cf4b4b}.btn.gray{background:#8a90a0}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px}
-  .grid a{display:block}
+  .grid a{display:block;position:relative}
+  .grid a.sel img{outline:4px solid #cf4b4b;outline-offset:-4px;opacity:.7}
   .grid a img{width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:6px;background:#ddd}
   .ok{color:var(--g)}.bad{color:#cf4b4b}
   .note{font-size:13px;color:var(--sub)}
@@ -43,7 +44,10 @@
   <button class="btn" onclick="backlog()">Hantar baki</button>
 </section>
 
-<section id="t-galeri"><div class="card"><div class="grid" id="gallery"></div></div></section>
+<section id="t-galeri"><div class="card">
+  <button class="btn gray" onclick="toggleSel()" id="selBtn">Pilih</button>
+  <button class="btn red" onclick="delSelected()" id="delSelBtn" style="display:none">Padam dipilih (0)</button>
+  <div class="grid" id="gallery" style="margin-top:10px"></div></div></section>
 
 <section id="t-mode">
   <div class="card">
@@ -66,6 +70,15 @@
     <label>Hotspot 2 SSID</label><input data-k="hotspot.1.ssid">
     <label>Hotspot 2 password</label><input data-k="hotspot.1.psk" type="password">
     <label>WiFi rescue selepas (saat, 0 = off)</label><input data-k="rescue_ap_after_s" type="number">
+  </div>
+  <div class="card"><b>Link ke phone (tak perlu cari IP)</b>
+    <p class="note">Mode SERVER / HOTSPOT TABLET: bila Pi dapat IP, ia hantar notifikasi ntfy ke phone. Tekan notifikasi = buka setting ni. Sekali sahaja: pasang app <b>ntfy</b>, subscribe topic di bawah.</p>
+    <div class="row"><span>Topic</span><b id="ntfyTopic">-</b></div>
+    <label>Hidupkan</label><select data-k="notify.enabled"><option value="true">Ya</option><option value="false">Tidak</option></select>
+    <label>Server ntfy</label><input data-k="notify.url" placeholder="https://ntfy.sh">
+    <button class="btn" onclick="save()">Simpan</button>
+    <button class="btn gray" onclick="post('/api/notify/test').then(r=>r.ok&&toast('Notifikasi dihantar'))">Uji notifikasi</button>
+    <p class="note">Nama lain untuk buka setting: <b>http://tether.local</b>, <b>http://jstether.local</b>. Bila join WiFi Pi (tether.local): <b>http://10.42.0.1</b> (tetap).</p>
   </div>
   <div class="card"><b>WiFi SETUP</b>
     <label>SSID</label><input data-k="setup_ap.ssid">
@@ -92,7 +105,7 @@
 
 <section id="t-tablet">
   <div class="card"><b>Pair tablet (sekali sahaja)</b>
-    <p class="note">Mode TABLET: tablet join WiFi JSTETHER. Mode HOTSPOT TABLET: tablet join hotspot phone yang sama dengan Pi.<br>Tablet: Settings → Developer options → Wireless debugging → "Pair device with pairing code". Masukkan IP:port + kod di bawah.</p>
+    <p class="note">Mode TABLET: tablet join WiFi tether.local. Mode HOTSPOT TABLET: tablet join hotspot phone yang sama dengan Pi.<br>Tablet: Settings → Developer options → Wireless debugging → "Pair device with pairing code". Masukkan IP:port + kod di bawah.</p>
     <label>IP tablet</label><input id="pip" placeholder="10.42.0.x">
     <label>Port pairing</label><input id="pport" type="number">
     <label>Kod 6 digit</label><input id="pcode">
@@ -108,6 +121,7 @@
     <label>IP tetap (kosong = auto)</label><input data-k="tablet.ip">
     <label>Port ADB</label><input data-k="tablet.port" type="number">
     <label>Folder dalam tablet</label><input data-k="tablet.folder">
+    <label>Folder ikut tarikh</label><select data-k="tablet.by_day"><option value="false">Tidak (terus dalam folder)</option><option value="true">Ya (folder/YYYYMMDD)</option></select>
     <label>Scan port wireless debugging</label><select data-k="tablet.scan"><option value="true">Ya</option><option value="false">Tidak</option></select>
   </div>
   <button class="btn" onclick="save()">Simpan</button>
@@ -132,6 +146,12 @@
 </section>
 
 <section id="t-storage">
+  <div class="card"><b>Gambar dalam Pi</b>
+    <p class="note">Padam tak boleh undo. Salinan asal masih dalam SD kamera (PC+Camera).</p>
+    <div id="dayList"><p class="note">Memuatkan…</p></div>
+    <button class="btn gray" onclick="loadDays()">Muat semula</button>
+    <button class="btn red" onclick="delEverything()">Padam SEMUA gambar dalam Pi</button>
+  </div>
   <div class="card">
     <label>Nama event (folder: tarikh-event)</label><input data-k="event">
     <label>Simpan original (hari, 0 = selamanya)</label><input data-k="keep_days" type="number">
@@ -157,13 +177,14 @@ const TABS = ["status","galeri","mode","network","server","tablet","mac","webp",
 const NAMES = {status:"Status",galeri:"Galeri",mode:"Mode",network:"Network",server:"Server",tablet:"Tablet",mac:"Mac",webp:"WebP",storage:"Storage",system:"System"};
 let CFG = {}, PIN = localStorage.getItem('pin') || '';
 TABS.forEach(t => { const b = document.createElement('button'); b.textContent = NAMES[t]; b.onclick = () => tab(t); b.id = 'b-'+t; nav.appendChild(b); });
-function tab(t){ TABS.forEach(x => { document.getElementById('t-'+x).classList.toggle('on', x===t); document.getElementById('b-'+x).classList.toggle('on', x===t); }); if (t==='galeri') loadGallery(); }
+function tab(t){ TABS.forEach(x => { document.getElementById('t-'+x).classList.toggle('on', x===t); document.getElementById('b-'+x).classList.toggle('on', x===t); }); if (t==='galeri') loadGallery(); if (t==='storage') loadDays(); }
 tab(location.pathname === '/gallery' ? 'galeri' : 'status');
 function toast(t){ const e = document.getElementById('toast'); e.textContent = t; e.style.display='block'; setTimeout(()=>e.style.display='none', 3000); }
 async function post(url, body={}){ body.pin = PIN; const r = await fetch(url,{method:'POST',body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:String(e)})); if (r.error==='PIN salah'){ PIN = prompt('PIN UI?')||''; localStorage.setItem('pin',PIN); } toast(r.ok ? 'OK' : ('Gagal: '+(r.error||r.out||'?'))); return r; }
 function get(o, path){ return path.split('.').reduce((a,k)=> a==null?a:a[k], o); }
 function setPath(o, path, v){ const ks = path.split('.'); let d = o; ks.slice(0,-1).forEach((k,i)=>{ const nk = ks[i+1]; if (d[k]==null) d[k] = /^\d+$/.test(nk) ? [] : {}; d = d[k]; }); d[ks[ks.length-1]] = v; }
-async function loadCfg(){ CFG = await fetch('/api/config').then(r=>r.json()); document.querySelectorAll('[data-k]').forEach(e => { const v = get(CFG, e.dataset.k); e.value = (v===undefined||v===null) ? '' : String(v); }); }
+async function loadCfg(){ CFG = await fetch('/api/config').then(r=>r.json());
+  if (CFG.notify && CFG.notify.topic) { const u = (CFG.notify.url||'https://ntfy.sh').replace(/\/$/,'') + '/' + CFG.notify.topic; ntfyTopic.innerHTML = `<a href="${u}" target="_blank">${u}</a>`; } document.querySelectorAll('[data-k]').forEach(e => { const v = get(CFG, e.dataset.k); e.value = (v===undefined||v===null) ? '' : String(v); }); }
 async function save(){
   const patch = {};
   document.querySelectorAll('section.on [data-k]').forEach(e => {
@@ -206,7 +227,7 @@ function rows(s){
     ['WebP akhir', `<b>${s.last_encode_s!=null? s.last_encode_s+' s':'-'}</b>`],
     ['Ruang', `<b>${s.free_gb!=null? s.free_gb+' GB':'-'}</b>`],
     ['Suhu', `<b>${s.temp_c!=null? s.temp_c+'°C':'-'}</b>`],
-    ['IP', `<b>${s.ip||'-'}</b>`],
+    ['Alamat', `<b style="font-size:12px">${s.names||s.ip||'-'}</b>`],
     ['WiFi', `<b class="${(s.wifi||'').startsWith('AP TIADA')?'bad':''}">${s.wifi||s.uplink||'-'}</b>`],
     ['Ralat', `<b class="bad">${s.error||s.last_error||''}</b>`],
   ];
@@ -221,7 +242,28 @@ async function tick(){
   }catch(e){ pill.textContent = 'offline'; }
 }
 async function loadMini(){ const r = await fetch('/api/recent').then(r=>r.json()); mini.innerHTML = r.slice(0,6).map(p=>`<a href="${p.url}" target="_blank"><img loading="lazy" src="${p.url}"></a>`).join(''); }
-async function loadGallery(){ const r = await fetch('/api/recent').then(r=>r.json()); gallery.innerHTML = r.map(p=>`<a href="${p.url}" target="_blank" download><img loading="lazy" src="${p.url}" title="${p.name}"></a>`).join('') || '<p class=note>Belum ada gambar.</p>'; }
+let SEL = null;
+async function loadGallery(){ const r = await fetch('/api/recent').then(r=>r.json()); gallery.innerHTML = r.map(p=>`<a href="${p.url}" data-id="${p.id}" target="_blank" download onclick="return pick(this)"><img loading="lazy" src="${p.url}" title="${p.name}"></a>`).join('') || '<p class=note>Belum ada gambar.</p>'; }
+function toggleSel(){ SEL = SEL ? null : new Set(); selBtn.textContent = SEL ? 'Batal' : 'Pilih'; delSelBtn.style.display = SEL ? 'inline-block' : 'none'; document.querySelectorAll('#gallery a').forEach(a=>a.classList.remove('sel')); updSel(); }
+function pick(a){ if (!SEL) return true; const id = a.dataset.id; SEL.has(id) ? SEL.delete(id) : SEL.add(id); a.classList.toggle('sel'); updSel(); return false; }
+function updSel(){ delSelBtn.textContent = 'Padam dipilih (' + (SEL ? SEL.size : 0) + ')'; }
+async function delSelected(){ if (!SEL || !SEL.size) return; if (!confirm('Padam ' + SEL.size + ' gambar (original + WebP) dari Pi?')) return;
+  const r = await post('/api/delete', {what:'all', ids:[...SEL]}); if (r.ok) { toast('Dipadam ' + r.deleted + ' gambar, ' + r.freed_mb + ' MB'); toggleSel(); loadGallery(); } }
+async function loadDays(){
+  const d = await fetch('/api/days').then(r=>r.json());
+  dayList.innerHTML = d.length ? d.map(x=>`<div class="row" style="flex-wrap:wrap;gap:6px"><span><b style="color:var(--ink)">${x.day}</b><br>${x.photos} gambar · original ${x.orig_mb} MB · WebP ${x.webp_mb} MB${x.pending?` · <span class=bad>${x.pending} belum hantar</span>`:''}</span>
+    <span><button class="btn gray" style="margin:0 4px 0 0" onclick="delDay('${x.day}','webp',${x.photos},${x.pending})">Padam WebP</button><button class="btn red" style="margin:0" onclick="delDay('${x.day}','all',${x.photos},${x.pending})">Padam semua</button></span></div>`).join('') : '<p class="note">Tiada gambar dalam Pi.</p>';
+}
+async function delDay(day, what, n, pending){
+  const w = what==='all' ? 'SEMUA (original + WebP)' : 'WebP sahaja (original kekal)';
+  if (!confirm(`Padam ${w} untuk ${day}: ${n} gambar?` + (pending ? `\n${pending} belum dihantar - akan dibatalkan.` : ''))) return;
+  const r = await post('/api/delete', {what, day}); if (r.ok) { toast('Dipadam ' + r.deleted + ' gambar, ' + r.freed_mb + ' MB'); loadDays(); }
+}
+async function delEverything(){
+  if (!confirm('Padam SEMUA gambar dalam Pi (semua hari, original + WebP)?')) return;
+  if (prompt('Taip PADAM untuk sahkan') !== 'PADAM') return;
+  const r = await post('/api/delete', {what:'all', everything:true}); if (r.ok) { toast('Dipadam ' + r.deleted + ' gambar, ' + r.freed_mb + ' MB'); loadDays(); }
+}
 loadCfg(); tick(); loadMini(); setInterval(tick, 2000); setInterval(loadMini, 8000);
 fetch('/api/time',{method:'POST',body:JSON.stringify({epoch_ms:Date.now(),pin:PIN})});
 </script>

@@ -2,13 +2,13 @@
 #  JohorStudio Tether v2 - tetapan asas Raspberry Pi
 #  Edit fail ini di Mac (cakera "bootfs" selepas flash SD).
 #  Biasanya TAK PERLU edit: semua setting dibuat di phone
-#  (WiFi "JSTETHER-SETUP" -> pilih mode).
+#  (WiFi "tether.setup" -> pilih mode).
 # ==============================================================
 
-# Login Pi untuk SSH:  ssh jstether@tether.local
+# Login Pi untuk SSH:  ssh tether@tether.local
 # Kata laluan dikosongkan dari fail ini sendiri selepas dipakai.
-PI_USER=jstether
-PI_PASSWORD=johorstudio
+PI_USER=tether
+PI_PASSWORD=2121
 HOSTNAME=tether
 
 # Pilihan: hotspot phone tambahan untuk mode SERVER

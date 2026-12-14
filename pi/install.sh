@@ -9,4 +9,4 @@ BOOT=/boot/firmware; [ -d $BOOT ] || BOOT=/boot
 mkdir -p "$BOOT/jstether"
 [ -f "$BOOT/jstether.txt" ] || cp image/jstether.txt "$BOOT/jstether.txt"
 bash image/customize.sh
-echo "Done. Reboot: Pi starts in SETUP -> join WiFi JSTETHER-SETUP (password johorstudio)."
+echo "Done. Reboot: Pi starts in SETUP -> join WiFi tether.setup (password 21212121)."

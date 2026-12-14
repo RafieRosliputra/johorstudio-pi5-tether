@@ -101,6 +101,12 @@ def main():
     start(lambda: bootcount_clear(state), "bootcount")
     start(lambda: janitor(state), "janitor")
     start(lambda: oled.run(state), "oled")
+    from .findme import FindMe, topic
+    try:
+        topic()                       # create the ntfy topic now so SETUP can show it
+    except Exception as e:
+        log.warning("ntfy topic: %s", e)
+    start(FindMe(state, mode).run, "findme")
 
     if mode in config.SENDER_MODES:
         from .encoder import Encoder

@@ -91,7 +91,7 @@ jobs:
           files: out/*
           body: |
             **Pi 5 image** — flash `johorstudio-tether-v2-pi5-*.img.xz` with Raspberry Pi Imager → "Use custom" → choose **NO** to OS customisation.
-            First boot = mode SETUP: join WiFi `JSTETHER-SETUP` (password `johorstudio`) → page opens → pick SERVER / TABLET / MAC.
+            First boot = mode SETUP: join WiFi `tether.setup` (password `21212121`) → page opens → pick SERVER / TABLET / MAC.
 
             **Mac app** — `JohorStudio-Tether-mac.zip` (mode MAC). Unzip → move to Applications → first open: right-click → Open
             (or `xattr -dr com.apple.quarantine "/Applications/JohorStudio Tether.app"`).

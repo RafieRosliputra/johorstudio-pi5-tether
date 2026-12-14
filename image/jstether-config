@@ -77,7 +77,7 @@ if [ -f "$CMDLINE" ]; then
     echo "$line cfg80211.ieee80211_regdom=$COUNTRY" > "$CMDLINE"
 fi
 # Pi OS keeps WiFi soft-blocked until a country is set (rafi Pi 5, 2026-12-14:
-# rfkill Soft blocked: yes -> wlan0 unavailable -> JSTETHER-SETUP never appeared)
+# rfkill Soft blocked: yes -> wlan0 unavailable -> tether.setup never appeared)
 for f in "$ROOT"/var/lib/systemd/rfkill/*wlan; do
     [ -f "$f" ] && echo 0 > "$f"
 done
@@ -102,7 +102,7 @@ fi
 
 # --- user ----------------------------------------------------------------
 USER_NAME=$(get PI_USER | tr -cd 'a-z0-9_-')
-USER_NAME=${USER_NAME:-jstether}
+USER_NAME=${USER_NAME:-tether}
 PASS=$(get PI_PASSWORD)
 if [ -z "$ROOT" ]; then
     if ! id "$USER_NAME" >/dev/null 2>&1; then
